@@ -38,7 +38,7 @@ Free VPS rewards for **invites & boosts** • **Auto-deploy** • **Anti-mining 
 
 Press **🦅 Panel** in `.manage` (or run `.ptero [container]`) and the bot installs a Pterodactyl Panel, and optionally Wings, inside the VPS.
 
-1. **Pick the IP.** `1. Default IP` uses the bot's IP and forwards the ports for you. `2. Add your IP` asks for a Serververse Transit token and connects it inside the VPS; if it does not connect, setup falls back to the default IP.
+1. **Pick how the panel is reached.** `1. Default IP` uses the bot's IP and forwards the ports for you. `2. Cloudflare Tunnel` asks for a tunnel token plus a Panel FQDN and a Wings FQDN (two different names on your Cloudflare domain). The panel and the Wings API then run on https through the tunnel; add two Public Hostnames in Cloudflare (HTTP, `localhost:80` for the panel and `localhost:8080` for Wings). SFTP and game ports still use the bot's IP. A watchdog inside the VPS restarts Wings, Docker and the tunnel, and the VPS is set to start on host boot, so the node stays online.
 2. **Answer 5 questions:** admin email, username, password (empty = generated), timezone, install Wings yes/no.
 3. **Watch live progress** in the channel. When it finishes, **Show login** reveals the credentials only to the owner.
 

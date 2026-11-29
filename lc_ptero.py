@@ -5,10 +5,10 @@ inside the VPS container, with live progress in Discord.
 
 Flow
   1. Check the VPS (running, supported OS, enough RAM/disk).
-  2. Choose the public IP:
+  2. Choose how the panel is reached:
        1) Default IP: the bot's own IP, panel and wings ports are forwarded for you.
-       2) Add your IP: paste a Serververse Transit token. If it connects, the Transit IP is used;
-          if it fails, the setup falls back to option 1 and carries on.
+       2) Cloudflare Tunnel: paste a tunnel token plus a panel FQDN and a wings FQDN. The panel and the
+          Wings API go through the tunnel (https), game and SFTP ports still use the bot's IP.
   3. Five short questions (email, username, password, timezone, install Wings?).
   4. The installer runs inside the container. It is idempotent: every step leaves a marker, so "Retry"
      resumes where it stopped. Progress is a RUN|idx|total|name / FAIL|idx|name|msg / DONE state file.
@@ -19,7 +19,6 @@ Loaded from the bottom of avm_bot.py:  lc_ptero.setup(sys.modules[__name__])
 
 import asyncio
 import base64
-import ipaddress
 import json
 import os
 import re
@@ -35,15 +34,33 @@ SUPPORTED_OS = ("ubuntu-22.04", "ubuntu-24.04", "debian-12")
 MIN_RAM_MB = 1024
 MIN_DISK_MB = 6000
 STEPS = ["Preparing system", "PHP and web server", "Database and cache", "Panel files",
-         "Panel setup and admin", "Docker", "Wings", "Node and finish"]
-TRANSIT_URL = "https://labs-api.serververs.com/api/v0.3/provision/install.sh"
+         "Panel setup and admin", "Cloudflare Tunnel", "Docker", "Wings", "Node and finish"]
+TUNNEL_STEP, DOCKER_STEP, WINGS_STEP = 6, 7, 8
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
 USER_RE = re.compile(r"^[a-z0-9_]{3,32}$")
 PASS_RE = re.compile(r"^[A-Za-z0-9!@#%^_+=.-]{8,64}$")
 TZ_RE = re.compile(r"^[A-Za-z]+(?:/[A-Za-z0-9_+-]+){0,2}$")
-TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,120}$")
-IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+CF_TOKEN_RE = re.compile(r"eyJ[A-Za-z0-9_=+/-]{40,800}")
+FQDN_RE = re.compile(r"^(?=.{4,200}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$")
 GAME_PORT_COUNT = 5
+CF_HELP = (
+    "**Cloudflare Tunnel setup (free, about 5 minutes)**\n"
+    "You need a domain that is already added to Cloudflare.\n\n"
+    "**Step 1: get the token**\n"
+    "1. Open https://one.dash.cloudflare.com, then **Networks > Tunnels**.\n"
+    "2. **Create a tunnel**, choose **Cloudflared**, give it any name, save.\n"
+    "3. Copy the long token that starts with `eyJ`. Do not run Cloudflare's install command. I install it for you.\n\n"
+    "**Step 2: pick two FQDNs** (full names on your own domain)\n"
+    "**Panel FQDN** is the website address, for example `panel.yourdomain.com`.\n"
+    "**Wings FQDN** is the node address, for example `node.yourdomain.com`.\n"
+    "They must be two different names. `yourdomain.com` is the domain you added to Cloudflare.\n\n"
+    "**Step 3: add Public Hostnames** (open your tunnel, tab **Public Hostname**)\n"
+    "`panel.yourdomain.com` > Type **HTTP** > URL `localhost:80`\n"
+    "`node.yourdomain.com` > Type **HTTP** > URL `localhost:8080`\n"
+    "Use HTTP, not HTTPS, for both.\n\n"
+    "You can do step 3 before or after the install. The node turns online as soon as both hostnames exist, "
+    "and a watchdog inside the VPS restarts Wings and the tunnel if they ever stop."
+)
 DEFAULT_BRAND = "Legacy Cloud Free VPS"
 BRAND_RE = re.compile(r"[^A-Za-z0-9 ._-]")
 
@@ -55,12 +72,32 @@ def clean_brand(text: str) -> str:
 
 
 # ----------------------------------------------------------------------------- pure helpers
-def parse_token(text: str) -> Optional[str]:
-    """Accept a bare token or the whole `bash <(curl ...) --token XYZ` command."""
-    t = (text or "").strip()
-    m = re.search(r"--token[=\s]+['\"]?([A-Za-z0-9_-]+)", t)
-    cand = m.group(1) if m else t
-    return cand if TOKEN_RE.match(cand) else None
+def parse_cf_token(text: str) -> Optional[str]:
+    """Accept the bare Cloudflare tunnel token or the whole `cloudflared service install <token>` command."""
+    m = CF_TOKEN_RE.search((text or "").strip())
+    if not m:
+        return None
+    tok = m.group(0)
+    try:
+        raw = base64.b64decode(tok + "=" * (-len(tok) % 4))
+        data = json.loads(raw)
+    except Exception:
+        return None
+    return tok if isinstance(data, dict) and {"a", "t", "s"} <= set(data) else None
+
+
+def parse_domains(panel: str, wings: str) -> Tuple[Optional[Tuple[str, str]], Optional[str]]:
+    def norm(x: str) -> str:
+        x = (x or "").strip().lower()
+        x = re.sub(r"^https?://", "", x)
+        return x.split("/")[0].strip(".")
+    a, b = norm(panel), norm(wings)
+    for label, v in (("Panel FQDN", a), ("Wings FQDN", b)):
+        if not FQDN_RE.match(v):
+            return None, f"{label} must look like panel.yourdomain.com (a full name, no spaces, no wildcard)."
+    if a == b:
+        return None, "Panel FQDN and Wings FQDN must be two different names, for example panel.yourdomain.com and node.yourdomain.com."
+    return (a, b), None
 
 
 def redact(text: str, secrets_: List[str]) -> str:
@@ -68,18 +105,6 @@ def redact(text: str, secrets_: List[str]) -> str:
         if s:
             text = text.replace(s, "***")
     return text
-
-
-def public_ipv4s(text: str) -> List[str]:
-    found: List[str] = []
-    for cand in IPV4_RE.findall(text or ""):
-        try:
-            ip = ipaddress.ip_address(cand)
-        except ValueError:
-            continue
-        if ip.is_global and cand not in found:
-            found.append(cand)
-    return found
 
 
 def make_password() -> str:
@@ -162,8 +187,10 @@ def progress_text(st: Dict[str, Any], skipped: Optional[set] = None) -> str:
 
 def build_env(opts: Dict[str, Any]) -> str:
     keys = ["PANEL_URL", "PUBLIC_IP", "ADMIN_EMAIL", "ADMIN_USER", "ADMIN_PASS", "TZ_NAME",
-            "WANT_WINGS", "API_PORT", "SFTP_PORT", "GAME_PORTS", "NODE_NAME", "BRAND"]
-    return "\n".join(f"{k}={shlex.quote(str(opts[k]))}" for k in keys) + "\n"
+            "WANT_WINGS", "API_PORT", "SFTP_PORT", "GAME_PORTS", "NODE_NAME", "BRAND",
+            "CF_MODE", "CF_TOKEN", "PANEL_DOMAIN", "WINGS_DOMAIN"]
+    defaults = {"CF_MODE": 0}
+    return "\n".join(f"{k}={shlex.quote(str(opts.get(k, defaults.get(k, ''))))}" for k in keys) + "\n"
 
 
 INSTALL_SCRIPT = r'''#!/usr/bin/env bash
@@ -173,7 +200,7 @@ export DEBIAN_FRONTEND=noninteractive COMPOSER_ALLOW_SUPERUSER=1 LC_ALL=C.UTF-8
 D=/root/lc-ptero
 mkdir -p "$D/done"
 STATE="$D/state"
-TOTAL=8
+TOTAL=9
 . "$D/env"
 . /etc/os-release
 CUR_IDX=0
@@ -278,6 +305,7 @@ s_setup() {
   setenv APP_ENV production
   setenv APP_DEBUG false
   setenv APP_URL "$PANEL_URL"
+  if [ "$CF_MODE" = 1 ]; then setenv TRUSTED_PROXIES "*"; fi
   setenv APP_TIMEZONE "$TZ_NAME"
   setenv APP_SERVICE_AUTHOR "$ADMIN_EMAIL"
   setenv CACHE_DRIVER redis
@@ -366,6 +394,27 @@ NGX
   systemctl enable nginx
 }
 
+s_tunnel() {
+  if [ "$CF_MODE" != 1 ]; then say "Cloudflare Tunnel not requested"; return 0; fi
+  local arch out
+  case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) die "Unsupported CPU: $(uname -m)" ;; esac
+  curl -fL --retry 3 -o /tmp/cloudflared.deb "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch}.deb"
+  dpkg -i /tmp/cloudflared.deb || $APT -f install
+  command -v cloudflared > /dev/null || die "cloudflared did not install."
+  systemctl stop cloudflared 2> /dev/null || true
+  cloudflared service uninstall > /dev/null 2>&1 || true
+  if ! out=$(cloudflared service install "$CF_TOKEN" 2>&1); then
+    say "${out//$CF_TOKEN/***}"
+    die "cloudflared could not install the tunnel. Check that the token is complete."
+  fi
+  mkdir -p /etc/systemd/system/cloudflared.service.d
+  printf '[Service]\nRestart=always\nRestartSec=5\n' > /etc/systemd/system/cloudflared.service.d/override.conf
+  systemctl daemon-reload
+  systemctl enable --now cloudflared
+  sleep 6
+  systemctl is-active --quiet cloudflared || die "The Cloudflare tunnel service is not running."
+}
+
 s_docker() {
   if [ "$WANT_WINGS" != 1 ]; then say "Wings not requested, skipping Docker"; echo 0 > "$D/wings_ok"; return 0; fi
   if ! curl -fsSL https://get.docker.com | sh; then say "Docker install failed"; echo 0 > "$D/wings_ok"; return 0; fi
@@ -416,11 +465,59 @@ UNIT
   systemctl daemon-reload
 }
 
+install_heal() {
+  # Keeps the panel, Wings, Docker and the tunnel alive. Runs every minute.
+  cat > /usr/local/bin/lc-heal <<'HEAL'
+#!/usr/bin/env bash
+for u in nginx php8.3-fpm mariadb redis-server pteroq; do
+  systemctl is-active --quiet "$u" || systemctl restart "$u"
+done
+if systemctl cat cloudflared > /dev/null 2>&1; then
+  systemctl is-active --quiet cloudflared || systemctl restart cloudflared
+fi
+if systemctl is-enabled --quiet wings 2> /dev/null; then
+  systemctl is-active --quiet docker || systemctl restart docker
+  P=$(cat /root/lc-ptero/apiport 2> /dev/null || echo 8080)
+  if ! systemctl is-active --quiet wings; then
+    systemctl restart wings
+  elif ! (echo > "/dev/tcp/127.0.0.1/$P") 2> /dev/null; then
+    sleep 10
+    (echo > "/dev/tcp/127.0.0.1/$P") 2> /dev/null || systemctl restart wings
+  fi
+fi
+HEAL
+  chmod 755 /usr/local/bin/lc-heal
+  cat > /etc/systemd/system/lc-heal.service <<'UNIT'
+[Unit]
+Description=Legacy Cloud panel self-heal
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/lc-heal
+UNIT
+  cat > /etc/systemd/system/lc-heal.timer <<'UNIT'
+[Unit]
+Description=Legacy Cloud panel self-heal timer
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=60
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now lc-heal.timer
+}
+
 s_node() {
   local node_ok=0 node_id=0
   if wings_ok; then
     cd "$PANEL"
-    local memmb dskmb nm nd loc
+    local memmb dskmb nm nd loc fqdn scheme proxy lport
+    fqdn="$PUBLIC_IP"; scheme=http; proxy=0; lport="$API_PORT"
+    if [ "$CF_MODE" = 1 ]; then fqdn="$WINGS_DOMAIN"; scheme=https; proxy=1; lport=443; fi
     memmb=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
     dskmb=$(df -m --output=size / | tail -1 | tr -d ' ')
     nm=$((memmb - 600)); [ "$nm" -ge 512 ] || nm=512
@@ -431,8 +528,8 @@ s_node() {
     loc=$(mysql -N panel -e 'SELECT id FROM locations ORDER BY id LIMIT 1')
     if [ "$(mysql -N panel -e 'SELECT COUNT(*) FROM nodes')" = 0 ]; then
       if ! php artisan p:node:make --name="$NODE_NAME" --description="$BRAND node" --locationId="$loc" \
-          --fqdn="$PUBLIC_IP" --public=1 --scheme=http --proxy=0 --maxMemory="$nm" --overallocateMemory=0 \
-          --maxDisk="$nd" --overallocateDisk=0 --uploadSize=100 --daemonListeningPort="$API_PORT" \
+          --fqdn="$fqdn" --public=1 --scheme="$scheme" --proxy="$proxy" --maxMemory="$nm" --overallocateMemory=0 \
+          --maxDisk="$nd" --overallocateDisk=0 --uploadSize=100 --daemonListeningPort="$lport" \
           --daemonSFTPPort="$SFTP_PORT" --daemonBase=/var/lib/pterodactyl --no-interaction; then
         say "Could not create the node automatically"
       fi
@@ -442,20 +539,44 @@ s_node() {
       php artisan p:node:configuration "$node_id" > /etc/pterodactyl/config.yml
       grep -q '^token:' /etc/pterodactyl/config.yml || die "Node configuration was not generated."
       sed -i -E 's|^([[:space:]]*remote:).*|\1 "http://127.0.0.1"|' /etc/pterodactyl/config.yml
+      if [ "$CF_MODE" = 1 ]; then
+        # The tunnel terminates https; Wings itself listens on plain http at API_PORT.
+        API_PORT="$API_PORT" perl -0pi -e 's/(api:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+port:\s*)\d+/${1}$ENV{API_PORT}/; s/(ssl:\s*\n[ \t]+enabled:\s*)true/${1}false/' /etc/pterodactyl/config.yml
+        grep -qE "^[[:space:]]+port: $API_PORT" /etc/pterodactyl/config.yml || die "Could not set the Wings port for the tunnel."
+      fi
+      echo "$API_PORT" > "$D/apiport"
       for p in $GAME_PORTS; do
         mysql panel -e "INSERT INTO allocations (node_id, ip, ip_alias, port, created_at, updated_at) SELECT $node_id, '0.0.0.0', '$PUBLIC_IP', $p, NOW(), NOW() FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM allocations WHERE node_id=$node_id AND port=$p)"
       done
       systemctl enable --now wings
+      install_heal
       for _ in $(seq 1 30); do (echo > "/dev/tcp/127.0.0.1/$API_PORT") 2> /dev/null && break; sleep 2; done
       if (echo > "/dev/tcp/127.0.0.1/$API_PORT") 2> /dev/null; then node_ok=1; else say "Wings did not open its port"; fi
     fi
+  fi
+  local tunnel_flag=false panel_flag=false
+  if [ "$CF_MODE" = 1 ]; then
+    local code i
+    for i in $(seq 1 15); do
+      code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "https://$PANEL_DOMAIN/" || true)
+      case "$code" in 200|301|302|403) panel_flag=true; break ;; esac
+      sleep 4
+    done
+    if [ "$node_ok" = 1 ]; then
+      for i in $(seq 1 15); do
+        code=$(curl -s -o /dev/null -m 8 -w '%{http_code}' "https://$WINGS_DOMAIN/api/system" || true)
+        case "$code" in 200|401|403) tunnel_flag=true; break ;; esac
+        sleep 4
+      done
+    fi
+    say "Tunnel check: panel=$panel_flag wings=$tunnel_flag"
   fi
   chown -R www-data:www-data "$PANEL"/* || true
   local wings_flag=false node_flag=false
   wings_ok && wings_flag=true
   [ "$node_ok" = 1 ] && node_flag=true
   cat > "$D/credentials.json" <<JSON
-{"url":"$PANEL_URL","email":"$ADMIN_EMAIL","username":"$ADMIN_USER","password":"$ADMIN_PASS","ip":"$PUBLIC_IP","wings":$wings_flag,"node":$node_flag,"node_id":$node_id,"api_port":$API_PORT,"sftp_port":$SFTP_PORT,"game_ports":"$GAME_PORTS"}
+{"mode":"$([ "$CF_MODE" = 1 ] && echo cloudflare || echo default)","panel_domain":"$PANEL_DOMAIN","wings_domain":"$WINGS_DOMAIN","panel_ok":$panel_flag,"tunnel_ok":$tunnel_flag,"url":"$PANEL_URL","email":"$ADMIN_EMAIL","username":"$ADMIN_USER","password":"$ADMIN_PASS","ip":"$PUBLIC_IP","wings":$wings_flag,"node":$node_flag,"node_id":$node_id,"api_port":$API_PORT,"sftp_port":$SFTP_PORT,"game_ports":"$GAME_PORTS"}
 JSON
   chmod 600 "$D/credentials.json"
 }
@@ -465,9 +586,10 @@ step 2 "PHP and web server" s_web
 step 3 "Database and cache" s_db
 step 4 "Panel files" s_files
 step 5 "Panel setup and admin" s_setup
-step 6 "Docker" s_docker
-step 7 "Wings" s_wings
-step 8 "Node and finish" s_node
+step 6 "Cloudflare Tunnel" s_tunnel
+step 7 "Docker" s_docker
+step 8 "Wings" s_wings
+step 9 "Node and finish" s_node
 echo "DONE" > "$STATE"
 say "All done."
 '''
@@ -585,22 +707,24 @@ def setup(m):
             plan.update(api_port=ports[0], sftp_port=ports[1], game_ports=ports[2:])
         return plan
 
-    def plan_transit_ip(ip: str) -> Dict[str, Any]:
-        return {"mode": "transit", "ip": ip, "panel_url": f"http://{ip}", "api_port": 8080, "sftp_port": 2022,
-                "game_ports": [25565 + i for i in range(GAME_PORT_COUNT)]}
-
-    # ------------------------------------------------------------ Serververse Transit
-    async def connect_transit(container: str, token: str) -> Tuple[bool, List[str], str]:
-        cmd = (f"set -o pipefail; curl -fsSL {TRANSIT_URL} -o /tmp/svt-install.sh && bash /tmp/svt-install.sh --token {shlex.quote(token)}; "
-               "echo '--- status ---'; (sv-transit status 2>&1 || true) | head -40")
-        try:
-            rc, out = await sh(container, cmd, 150)
-        except asyncio.TimeoutError:
-            return False, [], "The Transit installer took too long."
-        out = redact(out, [token])
-        ok_part = out.split("--- status ---")[0]
-        ips = public_ipv4s(out.split("--- status ---")[-1]) or public_ipv4s(ok_part)
-        return rc == 0, ips, out[-900:]
+    async def plan_cloudflare(owner: str, container: str, wings: bool, cf: Dict[str, Any]) -> Dict[str, Any]:
+        """Option 2: panel and Wings API go through the tunnel. SFTP and game ports still need the bot's IP."""
+        ip = m.YOUR_SERVER_IP
+        plan = {"mode": "cloudflare", "ip": ip or "", "panel_url": f"https://{cf['panel_domain']}", "api_port": 8080,
+                "sftp_port": 2022, "game_ports": [], "panel_domain": cf["panel_domain"],
+                "wings_domain": cf["wings_domain"], "cf_token": cf["cf_token"]}
+        if wings:
+            if not ip:
+                raise RuntimeError("The bot has no server_ip configured, so it cannot give you SFTP and game ports.")
+            ports = []
+            for _ in range(1 + GAME_PORT_COUNT):
+                p = m.get_available_host_port()
+                if not p or p in ports:
+                    raise RuntimeError("Not enough free ports for Wings.")
+                ports.append(p)
+                await same_port_forward(owner, container, p)
+            plan.update(sftp_port=ports[0], game_ports=ports[1:])
+        return plan
 
     # ------------------------------------------------------------ install runner
     async def start_install(container: str, owner: str, requester: str, answers: Dict[str, Any], plan: Dict[str, Any], channel):
@@ -608,13 +732,19 @@ def setup(m):
         opts = {"PANEL_URL": plan["panel_url"], "PUBLIC_IP": plan["ip"], "ADMIN_EMAIL": answers["email"],
                 "ADMIN_USER": answers["user"], "ADMIN_PASS": answers["password"], "TZ_NAME": answers["tz"],
                 "WANT_WINGS": 1 if answers["wings"] else 0, "API_PORT": plan["api_port"], "SFTP_PORT": plan["sftp_port"],
-                "GAME_PORTS": " ".join(str(p) for p in plan["game_ports"]), "NODE_NAME": brand, "BRAND": brand}
+                "GAME_PORTS": " ".join(str(p) for p in plan["game_ports"]), "NODE_NAME": brand, "BRAND": brand,
+                "CF_MODE": 1 if plan["mode"] == "cloudflare" else 0, "CF_TOKEN": plan.get("cf_token", ""),
+                "PANEL_DOMAIN": plan.get("panel_domain", ""), "WINGS_DOMAIN": plan.get("wings_domain", "")}
         env_b64 = base64.b64encode(build_env(opts).encode()).decode()
         prep = (f"mkdir -p {WORKDIR} && umask 077 && echo {env_b64} | base64 -d > {WORKDIR}/env && "
                 f"echo {script_b64()} | base64 -d > {WORKDIR}/install.sh && chmod 700 {WORKDIR}/install.sh && rm -f {WORKDIR}/state")
         rc, out = await sh(container, prep, 60)
         if rc != 0:
             raise RuntimeError(f"Could not write the installer: {out[-300:]}")
+        try:  # the VPS (and so the panel and node) comes back by itself after a host reboot
+            await m.execute_lxc(f"lxc config set {container} boot.autostart true")
+        except Exception:
+            m.logger.warning("could not set boot.autostart on %s", container)
         await launch(container)
         db = load()
         db[container] = {"owner": owner, "mode": plan["mode"], "ip": plan["ip"], "url": plan["panel_url"],
@@ -687,8 +817,9 @@ def setup(m):
             c = await read_creds(self.container)
             if not c:
                 return await interaction.followup.send("Could not read the login. Try again in a moment.", ephemeral=True)
+            extra = f"**Wings FQDN:** `{c['wings_domain']}`\n" if c.get("mode") == "cloudflare" else ""
             await interaction.followup.send(embed=embed("Panel login",
-                f"**URL:** {c['url']}\n**Email:** `{c['email']}`\n**Username:** `{c['username']}`\n**Password:** ||`{c['password']}`||\n\n"
+                f"**URL:** {c['url']}\n{extra}**Email:** `{c['email']}`\n**Username:** `{c['username']}`\n**Password:** ||`{c['password']}`||\n\n"
                 "Change the password after you sign in.", 0x00FF88), ephemeral=True)
 
     async def watch(container: str, requester: str, channel, plan: Dict[str, Any]):
@@ -710,12 +841,23 @@ def setup(m):
                     continue
                 miss = 0
                 if not plan.get("wings_expected", True):
-                    skipped.update({6, 7})
+                    skipped.update({DOCKER_STEP, WINGS_STEP})
+                if plan.get("mode") != "cloudflare":
+                    skipped.add(TUNNEL_STEP)
                 if st["kind"] == "done":
                     c = await read_creds(container) or {}
-                    skip = set() if c.get("wings") else {6, 7}
+                    skip = set() if c.get("wings") else {DOCKER_STEP, WINGS_STEP}
+                    if c.get("mode") != "cloudflare":
+                        skip.add(TUNNEL_STEP)
                     lines = [progress_text(st, skip), "", f"**Panel:** {plan['panel_url']}"]
-                    if c.get("node"):
+                    cf = c.get("mode") == "cloudflare"
+                    if cf and c.get("node") and c.get("tunnel_ok"):
+                        lines.append(f"**Node:** online through Cloudflare (`{c['wings_domain']}`). SFTP port `{plan['sftp_port']}`, game ports: `{' '.join(str(p) for p in plan['game_ports'])}` on `{plan['ip']}`")
+                    elif cf and (c.get("node") or not c.get("panel_ok")):
+                        lines.append(f"**Almost there:** I could not reach your hostnames yet. In Cloudflare Zero Trust > Networks > Tunnels > your tunnel > **Public Hostname**, add (HTTP only):\n"
+                                     f"`{c.get('panel_domain')}` > `localhost:80`\n`{c.get('wings_domain')}` > `localhost:8080`\n"
+                                     "The node turns online by itself a minute after both exist.")
+                    elif c.get("node"):
                         lines.append(f"**Node:** ready, Wings is online on port `{plan['api_port']}`. Game ports: `{' '.join(str(p) for p in plan['game_ports'])}`")
                     elif c.get("wings"):
                         lines.append("**Node:** Wings is installed but the node did not come online. Open the panel, check Admin > Nodes.")
@@ -728,7 +870,8 @@ def setup(m):
                     return
                 if st["kind"] == "fail":
                     log = await read_log(container, 12)
-                    await msg.edit(embed=embed("Install stopped", f"{progress_text(st, skipped)}\n\n**Why:** `{st['msg'][:200]}`\n```\n{log[-700:]}\n```\nPress **Retry** to continue from this step.", 0xFF3366),
+                    secret = [plan.get("cf_token", "")]
+                    await msg.edit(embed=embed("Install stopped", redact(f"{progress_text(st, skipped)}\n\n**Why:** `{st['msg'][:200]}`\n```\n{log[-700:]}\n```\nPress **Retry** to continue from this step.", secret), 0xFF3366),
                                    view=RetryView(container, requester, plan))
                     return
                 key = (st.get("kind"), st.get("idx"))
@@ -770,6 +913,8 @@ def setup(m):
                     await ensure_nesting(self.container)
                 if plan["mode"] == "default":
                     plan = await plan_default_ip(self.owner, self.container, answers["wings"])
+                elif plan["mode"] == "cloudflare":
+                    plan = await plan_cloudflare(self.owner, self.container, answers["wings"], plan)
                 plan["wings_expected"] = answers["wings"]
                 await interaction.followup.send("Starting. Progress will appear in this channel.", ephemeral=True)
                 await start_install(self.container, self.owner, str(interaction.user.id), answers, plan, interaction.channel)
@@ -777,46 +922,32 @@ def setup(m):
                 m.logger.exception("ptero start failed")
                 await interaction.followup.send(embed=m.create_error_embed("Could not start", str(exc)), ephemeral=True)
 
-    class TokenModal(discord.ui.Modal, title="Add your IP (Serververse)"):
+    class CFModal(discord.ui.Modal, title="Cloudflare Tunnel details"):
         def __init__(self, container: str, owner: str):
             super().__init__()
             self.container, self.owner = container, owner
-            self.token = discord.ui.TextInput(label="Serververse token", placeholder="Paste the token or the full command", max_length=400)
-            self.add_item(self.token)
+            self.token = discord.ui.TextInput(label="1. Tunnel token", placeholder="Starts with eyJ... (from Zero Trust > Tunnels)",
+                                              style=discord.TextStyle.paragraph, max_length=900)
+            self.panel = discord.ui.TextInput(label="2. Panel FQDN", placeholder="panel.yourdomain.com", max_length=200)
+            self.wings = discord.ui.TextInput(label="3. Wings FQDN (different name)", placeholder="node.yourdomain.com", max_length=200)
+            for it in (self.token, self.panel, self.wings):
+                self.add_item(it)
 
         async def on_submit(self, interaction: discord.Interaction):
-            tok = parse_token(self.token.value)
+            tok = parse_cf_token(self.token.value)
             if not tok:
                 return await interaction.response.send_message(embed=m.create_error_embed("Token not recognised",
-                    "Paste only the token (letters, digits, - and _), or the full `--token` command."), ephemeral=True)
-            await interaction.response.defer(ephemeral=True)
-            await interaction.followup.send("Connecting your IP. This can take up to two minutes.", ephemeral=True)
-            ok, ips, tail = await connect_transit(self.container, tok)
-            if ok and len(ips) == 1:
-                plan = plan_transit_ip(ips[0])
-                return await interaction.followup.send(embed=embed("IP connected", f"Using **{ips[0]}** for your panel."),
-                                                       view=ContinueView(self.container, self.owner, plan), ephemeral=True)
-            if ok:
-                return await interaction.followup.send(embed=embed("Connected, IP unclear",
-                    "The token worked but I could not tell which IP was assigned. Enter it yourself, or use the default IP."
-                    + (f"\n```\n{tail[-600:]}\n```" if tail else "")), view=ManualIPView(self.container, self.owner), ephemeral=True)
-            await interaction.followup.send(embed=embed("Could not connect",
-                f"The Transit token did not work, so I will use the default IP instead.\n```\n{tail[-600:]}\n```", 0xFFAA00),
-                view=ContinueView(self.container, self.owner, {"mode": "default"}), ephemeral=True)
-
-    class IPModal(discord.ui.Modal, title="Your Transit IP"):
-        def __init__(self, container: str, owner: str):
-            super().__init__()
-            self.container, self.owner = container, owner
-            self.ip = discord.ui.TextInput(label="Transit IPv4 address", max_length=15)
-            self.add_item(self.ip)
-
-        async def on_submit(self, interaction: discord.Interaction):
-            ips = public_ipv4s(self.ip.value)
-            if not ips:
-                return await interaction.response.send_message(embed=m.create_error_embed("Not a public IPv4", "Enter an address like 203.0.113.10."), ephemeral=True)
-            await interaction.response.send_message(embed=embed("IP saved", f"Using **{ips[0]}**."),
-                                                    view=ContinueView(self.container, self.owner, plan_transit_ip(ips[0])), ephemeral=True)
+                    "That is not a Cloudflare tunnel token. In Zero Trust > Networks > Tunnels, open your tunnel and copy the long text that starts with `eyJ`."), ephemeral=True)
+            doms, problem = parse_domains(self.panel.value, self.wings.value)
+            if problem:
+                return await interaction.response.send_message(embed=m.create_error_embed("Check the FQDNs", problem), ephemeral=True)
+            plan = {"mode": "cloudflare", "cf_token": tok, "panel_domain": doms[0], "wings_domain": doms[1]}
+            await interaction.response.send_message(embed=embed("Cloudflare details saved",
+                f"**Panel:** `{doms[0]}`\n**Wings:** `{doms[1]}`\n\n"
+                "Make sure these two **Public Hostnames** exist in your tunnel (HTTP only):\n"
+                f"`{doms[0]}` > `localhost:80`\n`{doms[1]}` > `localhost:8080`\n\n"
+                "Press Continue for the 5 short questions."),
+                view=ContinueView(self.container, self.owner, plan), ephemeral=True)
 
     class ContinueView(discord.ui.View):
         def __init__(self, container: str, owner: str, plan: Dict[str, Any]):
@@ -829,18 +960,16 @@ def setup(m):
                 return await interaction.response.send_message("Not your VPS.", ephemeral=True)
             await interaction.response.send_modal(Questions(self.container, self.owner, self.plan))
 
-    class ManualIPView(discord.ui.View):
+    class CFReadyView(discord.ui.View):
         def __init__(self, container: str, owner: str):
             super().__init__(timeout=900)
             self.container, self.owner = container, owner
 
-        @discord.ui.button(label="Enter my IP", style=discord.ButtonStyle.primary)
-        async def enter(self, interaction: discord.Interaction, _b):
-            await interaction.response.send_modal(IPModal(self.container, self.owner))
-
-        @discord.ui.button(label="Use default IP", style=discord.ButtonStyle.secondary)
-        async def default(self, interaction: discord.Interaction, _b):
-            await interaction.response.send_modal(Questions(self.container, self.owner, {"mode": "default"}))
+        @discord.ui.button(label="I have the token, continue", style=discord.ButtonStyle.success)
+        async def go(self, interaction: discord.Interaction, _b):
+            if not can_manage(str(interaction.user.id), self.container):
+                return await interaction.response.send_message("Not your VPS.", ephemeral=True)
+            await interaction.response.send_modal(CFModal(self.container, self.owner))
 
     class IPChoiceView(discord.ui.View):
         def __init__(self, container: str, owner: str):
@@ -853,11 +982,11 @@ def setup(m):
                 return await interaction.response.send_message("Not your VPS.", ephemeral=True)
             await interaction.response.send_modal(Questions(self.container, self.owner, {"mode": "default"}))
 
-        @discord.ui.button(label="2. Add your IP", style=discord.ButtonStyle.primary)
+        @discord.ui.button(label="2. Cloudflare Tunnel (token)", style=discord.ButtonStyle.primary)
         async def custom(self, interaction: discord.Interaction, _b):
             if not can_manage(str(interaction.user.id), self.container):
                 return await interaction.response.send_message("Not your VPS.", ephemeral=True)
-            await interaction.response.send_modal(TokenModal(self.container, self.owner))
+            await interaction.response.send_message(embed=embed("Cloudflare Tunnel", CF_HELP), view=CFReadyView(self.container, self.owner), ephemeral=True)
 
     # ------------------------------------------------------------ entry point
     async def open_panel_flow(interaction: discord.Interaction, container: str, owner: str):
@@ -873,7 +1002,8 @@ def setup(m):
             if st["kind"] == "done":
                 return await interaction.followup.send(embed=embed("Panel already installed", "Press the button to see your login."), view=DoneView(container), ephemeral=True)
             if st["kind"] in ("run", "fail"):
-                plan = {"panel_url": (load().get(container) or {}).get("url", "?"), "api_port": 8080, "sftp_port": 2022, "game_ports": []}
+                old = load().get(container) or {}
+                plan = {"panel_url": old.get("url", "?"), "mode": old.get("mode", "default"), "api_port": 8080, "sftp_port": 2022, "game_ports": []}
                 await interaction.followup.send("An earlier install was found. Resuming it.", ephemeral=True)
                 await launch(container)
                 return await watch(container, uid, interaction.channel, plan)
@@ -883,7 +1013,7 @@ def setup(m):
             await interaction.followup.send(embed=embed("Pterodactyl Panel",
                 f"VPS `{container}` ({info}) is ready.\n\n**Which IP should your panel use?**\n"
                 "**1. Default IP:** the IP the bot gave you. Ports are forwarded for you.\n"
-                "**2. Add your IP:** paste a Serververse Transit token. If it does not connect, setup falls back to option 1.\n\n"
+                "**2. Cloudflare Tunnel:** use your own domain. You give a Cloudflare token and two FQDNs; the panel gets https and the node stays online. I explain every field on the next screen.\n\n"
                 "After this I ask 5 short questions."), view=IPChoiceView(container, owner), ephemeral=True)
         except Exception as exc:
             m.logger.exception("ptero flow failed")
