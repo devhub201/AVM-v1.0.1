@@ -1,0 +1,10 @@
+services:
+  avm:
+    build: .
+    container_name: avm-bot
+    restart: unless-stopped
+    working_dir: /app
+    volumes:
+      - ./:/app
+      # host LXD socket. snap LXD (default) or apt LXD: LXD_SOCKET=/var/lib/lxd/unix.socket docker compose up -d --build
+      - ${LXD_SOCKET:-/var/snap/lxd/common/lxd/unix.socket}:/lxd.sock

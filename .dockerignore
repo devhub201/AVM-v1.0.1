@@ -1,0 +1,7 @@
+venv
+.git
+__pycache__
+vps.db
+bot.log
+config.json
+lc_data

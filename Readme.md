@@ -316,3 +316,19 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 **AVM v1.1 "Atlas" — built for ⚡ Legacy Cloud**
 
 </div>
+
+
+## Run in Docker
+
+The bot talks to the host's LXD through its socket, so LXD must be installed on the host (`lxc list` works there).
+
+```bash
+git clone https://github.com/devhub201/AVM-v1.0.1 && cd AVM-v1.0.1
+cp config.example.json config.json && nano config.json      # token, IDs, server_ip
+docker compose up -d --build                                # apt LXD: LXD_SOCKET=/var/lib/lxd/unix.socket docker compose up -d --build
+docker exec avm-bot lxc list                                # must show your VPS list
+docker logs -f avm-bot
+```
+
+`config.json`, `vps.db`, `bot.log` and `lc_data/` stay in the folder on the host, so updating is `git pull && docker compose up -d --build`.
+If the Docker host is itself a container without LXD, add the machines as nodes with `.node add` instead.
