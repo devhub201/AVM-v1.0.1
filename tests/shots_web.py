@@ -41,9 +41,11 @@ with sync_playwright() as p:
     pg.click("[data-go=admin]"); pg.wait_for_selector(".node"); pg.wait_for_timeout(500); pg.screenshot(path="/tmp/web-11-admin.png")
     pg.click("[data-adm=servers]"); pg.wait_for_selector("[data-sus]"); pg.click("[data-sus] >> nth=0"); pg.fill("#askv", "abuse"); pg.click(".modal [data-ok]")
     pg.wait_for_selector("[data-unsus]"); pg.screenshot(path="/tmp/web-12-admin-servers.png"); pg.click("[data-unsus]"); pg.wait_for_selector("[data-sus] >> nth=1")
-    for t in ("users", "mining", "audit", "settings"):
-        pg.click(f"[data-adm={t}]"); pg.wait_for_timeout(350)
-    pg.screenshot(path="/tmp/web-13-admin-settings.png")
+    for n, t in enumerate(("users", "mining", "audit", "settings")):
+        pg.click(f"[data-adm={t}]"); pg.wait_for_timeout(450); pg.screenshot(path=f"/tmp/web-13{'abcd'[n]}-admin-{t}.png")
+    pg.click("[data-go=account]"); pg.wait_for_selector(".prof"); pg.screenshot(path="/tmp/web-16-account.png")
+    pg.click("[data-go=servers]"); pg.wait_for_selector(".srv"); pg.wait_for_timeout(500); pg.screenshot(path="/tmp/web-17-servers.png")
+    pg.keyboard.press("Control+k"); pg.wait_for_selector(".pal"); pg.screenshot(path="/tmp/web-18-search.png"); pg.keyboard.press("Escape")
     # mobile + magic-link customer
     link = m.web_make_link(T.USER); tok = link.split("t=")[1]
     mob = page(390, 844); mob.goto(f"{base}/auth/magic?t={tok}"); mob.click("button"); mob.wait_for_selector(".srv"); mob.wait_for_timeout(700); mob.screenshot(path="/tmp/web-14-mobile.png")
