@@ -750,7 +750,8 @@ def setup(m):
         db[container] = {"owner": owner, "mode": plan["mode"], "ip": plan["ip"], "url": plan["panel_url"],
                          "wings": answers["wings"], "started": time.time(), "status": "running"}
         save(db)
-        await watch(container, requester, channel, plan)
+        if channel is not None:        # Discord flow posts live progress; the web panel polls read_state itself
+            await watch(container, requester, channel, plan)
 
     async def launch(container: str):
         rc, out = await sh(container, f"cd {WORKDIR} && (flock -n {WORKDIR}/lock bash {WORKDIR}/install.sh > {WORKDIR}/log 2>&1 < /dev/null &) ; sleep 1; echo started", 30)
@@ -1068,4 +1069,35 @@ def setup(m):
         view.add_item(b)
         await ctx.send(embed=embed("Pterodactyl Panel", f"Install a panel on `{container}`."), view=view)
 
+    def record(container: str) -> Dict[str, Any]:
+        return load().get(container, {})
+
+    def mark(container: str, status: str):
+        db = load()
+        if container in db:
+            db[container]["status"] = status
+            save(db)
+
+    def busy(container: str) -> bool:
+        t = flows.get(container)
+        return bool(t and not t.done())
+
+    async def prepare_plan(owner: str, container: str, answers: Dict[str, Any], mode: str, cf: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Same steps the Discord questions modal runs: nesting, ports, plan. Used by the web panel."""
+        if answers["wings"]:
+            await ensure_nesting(container)
+        if mode == "cloudflare":
+            plan = await plan_cloudflare(owner, container, answers["wings"], cf or {})
+        else:
+            plan = await plan_default_ip(owner, container, answers["wings"])
+        plan["wings_expected"] = answers["wings"]
+        return plan
+
+    import types
+    m.ptero = types.SimpleNamespace(
+        STEPS=STEPS, DOCKER_STEP=DOCKER_STEP, WINGS_STEP=WINGS_STEP, TUNNEL_STEP=TUNNEL_STEP,
+        preflight=preflight, prepare_plan=prepare_plan, start_install=start_install, launch=launch,
+        read_state=read_state, read_log=read_log, read_creds=read_creds, record=record, mark=mark, busy=busy,
+        validate_answers=validate_answers, parse_cf_token=parse_cf_token, parse_domains=parse_domains, redact=redact,
+    )
     m.logger.info("Legacy Cloud Pterodactyl installer loaded")

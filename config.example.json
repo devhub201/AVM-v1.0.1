@@ -10,5 +10,9 @@
   "banner_url": "",
   "alert_channel_id": "",
   "status_channel_id": "",
-  "storage_pool": "default"
+  "storage_pool": "default",
+  "web_domain": "",
+  "cf_tunnel_token": "",
+  "web_admin_email": "",
+  "web_admin_hash": ""
 }

@@ -77,7 +77,7 @@ STATUS_CHANNEL_ID = _to_int(_cfg('status_channel_id'))
 BRAND_ICON = "⚡"
 PRODUCT_NAME = "AVM"                      # short name kept
 PRODUCT_FULL_NAME = "Legacy Cloud VPS Manager"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 CODENAME = "Atlas"
 FOOTER_TEXT = f"{BOT_NAME} • AVM v{VERSION}"
 CHANGELOG = {
@@ -6531,6 +6531,11 @@ try:
     lc_ptero.setup(_lc_mod)
 except Exception:
     logger.exception("Legacy Cloud Pterodactyl installer failed to load")
+try:
+    import lc_web
+    lc_web.setup(_lc_mod)
+except Exception:
+    logger.exception("Legacy Cloud web panel failed to load")
 
 # ============ RUN THE BOT ============
 

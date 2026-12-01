@@ -537,6 +537,20 @@ def setup(m):
         out += list(NODES.values())
         return out
 
+    def nodes_info() -> List[Dict[str, Any]]:
+        """Plain data for the web panel."""
+        out = []
+        for n in all_nodes():
+            h = HEALTH.get(n["name"], {})
+            st = h.get("stats") or {}
+            out.append({"name": n["name"], "type": n["type"], "local": bool(n.get("local")), "up": bool(h.get("up")),
+                        "cpu": round(st.get("cpu_pct", 0)), "ram": round(st.get("mem_pct", 0)), "disk": round(st.get("disk_pct", 0)),
+                        "vps": vps_count(n["name"]), "error": (h.get("error") or "")[:160],
+                        "enabled": bool(n.get("enabled", True))})
+        return out
+
+    m.lc_nodes_info = nodes_info
+
     def board_embed(public: bool = True):
         up = sum(1 for n in all_nodes() if HEALTH.get(n["name"], {}).get("up"))
         total = len(all_nodes())

@@ -2,7 +2,7 @@
 
 # ⚡ AVM — Legacy Cloud VPS Manager
 
-### `AVM v1.2 "Atlas"` — premium Discord bot for running a VPS hosting brand on LXC / Docker / KVM nodes
+### `AVM v1.3 "Atlas"` — premium Discord bot for running a VPS hosting brand on LXC / Docker / KVM nodes
 
 Free VPS rewards for **invites & boosts** • **Auto-deploy** • **Anti-mining guard** • **Live node dashboard**
 
@@ -31,6 +31,28 @@ Free VPS rewards for **invites & boosts** • **Auto-deploy** • **Anti-mining 
 | 🛠️ | **Full VPS management** | Create, resize, snapshot, clone, share, suspend, port-forward and more. |
 | 🏷️ | **Versioning** | `.version` shows the current AVM version and changelog. |
 | 💎 | **Premium UI** | Dropdowns, buttons, progress bars and clean embeds everywhere. |
+
+---
+
+## 🆕 v1.3 — Web panel (admin + customers)
+
+A real control panel at your own domain, running **inside the bot** (no extra service, no extra dependency) and shown through a **Cloudflare Tunnel**, so no port is opened on the server.
+
+**Customers** start, stop and restart their VPS, use a live console, take and restore snapshots, forward ports, change the root password and install **Pterodactyl + Wings** with the same two IP choices as the bot (Default IP or Cloudflare Tunnel token). **Admins** also get node health, all servers (search, suspend, unsuspend), users, mining-guard events, an activity log, per-user limits and "sign out everywhere".
+
+### Set it up (about 3 minutes)
+1. In Cloudflare Zero Trust create a tunnel (**Networks → Tunnels → Create → Cloudflared**) and copy the token (starts with `eyJ`).
+2. Run `./install.sh` (or `./install.sh admin` on an existing install). It asks for the **panel domain**, the **tunnel token**, the **admin email** and the **admin password** (you type it twice, only a hash is stored).
+3. In the tunnel add a **Public Hostname**: your domain → `HTTP` → `localhost:8088`.
+4. `sudo ./install.sh service` starts the bot and the tunnel (`lc-tunnel`) 24/7. Open `https://your-domain` and sign in with the admin email and password.
+
+Customers send **`.weblogin`** to the bot and get a private one-time link by DM (valid 5 minutes). If you create a Discord application you can also turn on **Sign in with Discord**: set `discord_client_id` and `discord_client_secret`, and add `https://your-domain/auth/discord/callback` as a redirect URL.
+
+Security: sessions are signed cookies (14 days), every change needs a custom header (CSRF), logins are rate-limited per IP, the admin password is PBKDF2-hashed, link sign-in needs a button press so chat apps cannot burn the link, and every action is written to the activity log. Docker users: set `AXION_WEB_HOST=0.0.0.0` (the compose file already does) and keep the port bound to `127.0.0.1` on the host.
+
+Config keys: `web_domain`, `cf_tunnel_token`, `web_admin_email`, `web_admin_hash`, `web_port` (8088), `web_host` (127.0.0.1), `web_enable` (true), `discord_client_id`, `discord_client_secret`. Commands: `./install.sh admin`, `./install.sh tunnel`.
+
+Tests: `python3 -m pytest tests` (API, fake bot) and `python3 tests/shots_web.py` (drives the real UI in Chromium and saves screenshots).
 
 ---
 
@@ -189,6 +211,8 @@ or in Discord, attach an image to the message:
 | `logo_url` / `banner_url` | Direct image links |
 | `alert_channel_id` / `status_channel_id` | Channel IDs (or set via commands) |
 | `storage_pool` | LXD storage pool (default `default`) |
+| `web_domain` / `cf_tunnel_token` | Web panel domain and its Cloudflare tunnel token (see v1.3) |
+| `web_admin_email` / `web_admin_hash` | Admin login for the web panel (set with `./install.sh admin`) |
 
 Every key also works as an environment variable: `AXION_TOKEN`, `AXION_NODE_NAME`, …
 

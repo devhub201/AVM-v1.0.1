@@ -4,6 +4,10 @@ services:
     container_name: avm-bot
     restart: unless-stopped
     working_dir: /app
+    environment:
+      AXION_WEB_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:8088:8088"      # web panel, reached through the Cloudflare tunnel
     volumes:
       - ./:/app
       # host LXD socket. snap LXD (default) or apt LXD: LXD_SOCKET=/var/lib/lxd/unix.socket docker compose up -d --build

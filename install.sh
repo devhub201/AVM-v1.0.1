@@ -254,9 +254,107 @@ cmd_install() {
   printf ' %s❯%s %sBanner URL%s %s(Enter to skip)%s: ' "$PUR" "$R" "$B$WHT" "$R" "$GRY" "$R"; read -r B2
   if [ -n "$B2" ]; then (check_url "$B2") && cfg_set banner_url "$B2" && ok "Banner saved" || warn "Banner skipped"; fi
 
+  panel_setup
+
   step 4 4 "Finishing up"
   nap 0.3
   summary_box
+}
+
+# ───────────────────────── web panel (Cloudflare Tunnel + admin login) ─────────────────────────
+valid_cf_token() {  # tunnel tokens are base64 JSON: they start with eyJ
+  local t="$1"; t="${t##* }"
+  [[ "$t" =~ ^eyJ[A-Za-z0-9_=-]{60,}$ ]]
+}
+
+set_admin_password() {  # asks twice, stores only a hash
+  local p1 p2 hash tries=0
+  while [ $tries -lt 4 ]; do
+    printf ' %s❯%s %sAdmin password%s %s(10+ chars, upper+lower+digit)%s: ' "$PUR" "$R" "$B$WHT" "$R" "$GRY" "$R"; read -r -s p1; echo
+    [ -z "$p1" ] && { warn "Skipped — set it later with: ./install.sh admin"; return 1; }
+    printf ' %s❯%s %sRepeat password%s: ' "$PUR" "$R" "$B$WHT" "$R"; read -r -s p2; echo
+    [ "$p1" = "$p2" ] || { bad "Passwords do not match."; tries=$((tries + 1)); continue; }
+    if hash="$(printf '%s\n' "$p1" | python3 "$DIR/lc_web.py" hash 2>&1)"; then
+      cfg_set web_admin_hash "$hash"; ok "Admin password saved (stored as a hash)"; return 0
+    fi
+    bad "$hash"; tries=$((tries + 1))
+  done
+  warn "Skipped — set it later with: ./install.sh admin"; return 1
+}
+
+cmd_admin() {  # ./install.sh admin  → set the web panel admin email + password
+  need_py
+  [ -f "$CFG" ] || echo '{}' >"$CFG"
+  ask "Admin email (panel login)" web_admin_email "" "you@gmail.com"
+  [ -n "$(cfg_get web_admin_email)" ] || die "An admin email is required."
+  set_admin_password || die "No password set."
+  info "Apply it with: ./install.sh restart"
+}
+
+panel_setup() {
+  printf '\n %s── Web panel ──%s\n' "$B$PNK" "$R"
+  printf ' %sRuns behind a Cloudflare Tunnel, so no ports are opened. Press Enter to skip anything.%s\n\n' "$GRY" "$R"
+  ask "Panel domain" web_domain "" "e.g. panel.legacycloud.fun"
+  local tok
+  printf ' %s❯%s %sCloudflare tunnel token%s %s(starts with eyJ, Enter to skip)%s: ' "$PUR" "$R" "$B$WHT" "$R" "$GRY" "$R"; read -r -s tok; echo
+  if [ -n "$tok" ]; then
+    tok="${tok##* }"
+    if valid_cf_token "$tok"; then cfg_set cf_tunnel_token "$tok"; ok "Tunnel token saved"
+    else bad "That does not look like a tunnel token. Set it later: ./install.sh set cf_tunnel_token <token>"; fi
+  fi
+  ask "Admin email (panel login)" web_admin_email "" "you@gmail.com"
+  if [ -n "$(cfg_get web_admin_email)" ]; then set_admin_password || true; fi
+  ask "Discord app Client ID" discord_client_id digits "optional, for Sign in with Discord"
+  [ -n "$(cfg_get discord_client_id)" ] && ask "Discord app Client Secret" discord_client_secret secret
+  if [ -n "$(cfg_get web_domain)" ] && [ -n "$(cfg_get cf_tunnel_token)" ]; then
+    printf '\n %sLast step in Cloudflare:%s Zero Trust > Networks > Tunnels > your tunnel > Public Hostname:\n' "$YEL" "$R"
+    printf '   %s%s%s  >  HTTP  >  %slocalhost:8088%s\n' "$B" "$(cfg_get web_domain)" "$R" "$B" "$R"
+    printf ' %sThen run:  sudo ./install.sh service%s\n' "$GRY" "$R"
+  fi
+}
+
+cloudflared_bin() {
+  if command -v cloudflared >/dev/null 2>&1; then command -v cloudflared; return 0; fi
+  local arch url
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; armv7l|armhf) arch=arm ;; *) return 1 ;; esac
+  url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$arch"
+  curl -fsSL --retry 3 -o /usr/local/bin/cloudflared "$url" && chmod 755 /usr/local/bin/cloudflared && echo /usr/local/bin/cloudflared
+}
+
+cmd_tunnel() {  # install cloudflared + a systemd unit that runs the tunnel with the saved token
+  svc_check tunnel
+  local tok bin
+  tok="$(cfg_get cf_tunnel_token)"
+  [ -n "$tok" ] || die "No tunnel token saved. Run: ./install.sh set cf_tunnel_token <token>"
+  valid_cf_token "$tok" || die "The saved tunnel token looks wrong. Copy it again from Cloudflare Zero Trust."
+  : >"$WORKLOG"
+  run_step "Installing cloudflared" cloudflared_bin || die "Could not download cloudflared (needs curl and internet). See $WORKLOG"
+  bin="$(command -v cloudflared || echo /usr/local/bin/cloudflared)"
+  ( umask 077; printf 'TUNNEL_TOKEN=%s\n' "$tok" >/etc/lc-tunnel.env )
+  cat >/etc/systemd/system/lc-tunnel.service <<UNIT
+[Unit]
+Description=Legacy Cloud panel tunnel (Cloudflare)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/lc-tunnel.env
+ExecStart=$bin tunnel --no-autoupdate run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  run_step "Starting the tunnel" bash -c "systemctl daemon-reload && systemctl enable lc-tunnel && systemctl restart lc-tunnel" || die "systemctl failed — see $WORKLOG"
+  sleep 3
+  if systemctl is-active --quiet lc-tunnel; then
+    ok "Tunnel is running"
+    [ -n "$(cfg_get web_domain)" ] && info "Panel: https://$(cfg_get web_domain)  (add the Public Hostname in Cloudflare if you have not: HTTP, localhost:8088)"
+  else
+    journalctl -u lc-tunnel -n 15 --no-pager 2>/dev/null | sed 's/^/     /'
+    die "The tunnel did not stay up — read the log above."
+  fi
 }
 
 summary_box() {
@@ -284,7 +382,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 tok = d.get("token") or ""
 d["token"] = "•••• hidden ••••" if tok else "NOT SET"
-for k in ("razorpay_key_secret", "stripe_secret_key", "paypal_secret"):
+for k in ("razorpay_key_secret", "stripe_secret_key", "paypal_secret", "cf_tunnel_token", "web_admin_hash", "discord_client_secret"):
     if d.get(k):
         d[k] = "•••• hidden ••••"
 w = max(len(k) for k in d) if d else 0
@@ -335,6 +433,7 @@ WantedBy=multi-user.target
 UNIT
   ok "Service file written (runs $(basename "$BOT"))"
   run_step "Enabling & starting the bot" bash -c "systemctl daemon-reload && systemctl enable --now $SVC" || die "systemctl failed — see $WORKLOG"
+  if [ -n "$(cfg_get cf_tunnel_token)" ]; then ( cmd_tunnel ) || warn "Tunnel setup failed. Retry with: sudo ./install.sh tunnel"; fi
   step 2 2 "Health check"
   local i
   for i in 1 2 3 4 5 6; do sleep 1; systemctl is-active --quiet "$SVC" || break; done
@@ -425,7 +524,9 @@ cmd_help() {
     "logo <url>|Set the logo"
     "banner <url>|Set the banner"
     "show|Print config (secrets hidden)"
-    "service|Install + start the 24/7 service"
+    "admin|Set the web panel admin email + password"
+    "tunnel|Start the Cloudflare tunnel for the web panel"
+    "service|Install + start the 24/7 service (and the tunnel)"
     "upgrade|git pull all files + deps + restart (recommended)"
     "update <url>|Replace only the main bot file from a link"
     "status|Is it running? which version?"
@@ -444,6 +545,8 @@ main() {
     logo)            [ $# -ge 2 ] || die "usage: ./install.sh logo <url>";   check_url "$2"; cfg_set logo_url "$2";   ok "Logo saved — ./install.sh restart" ;;
     banner)          [ $# -ge 2 ] || die "usage: ./install.sh banner <url>"; check_url "$2"; cfg_set banner_url "$2"; ok "Banner saved — ./install.sh restart" ;;
     show)            cmd_show ;;
+    admin)           cmd_admin ;;
+    tunnel)          cmd_tunnel ;;
     service)         cmd_service ;;
     upgrade)         cmd_upgrade ;;
     update)          shift; cmd_update "$@" ;;
