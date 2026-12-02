@@ -569,7 +569,7 @@ def setup(m):
                                                str(body.get("tz", "")), "yes" if body.get("wings", True) else "no")
         if problem:
             raise ApiError(400, problem)
-        mode = "cloudflare" if body.get("mode") == "cloudflare" else "default"
+        mode = body.get("mode") if body.get("mode") in ("cloudflare", "pinggy") else "default"
         cf = None
         if mode == "cloudflare":
             tok = p.parse_cf_token(str(body.get("cf_token", "")))
@@ -583,7 +583,7 @@ def setup(m):
         if not ok:
             raise ApiError(400, info)
         try:
-            plan = call(p.prepare_plan(owner, name, answers, mode, cf), 240)
+            plan = call(p.prepare_plan(owner, name, answers, mode, cf), 280)
             call(p.start_install(name, owner, uid, answers, plan, None), 120)
         except ApiError:
             raise
@@ -746,6 +746,121 @@ def setup(m):
         ROUTES.append((method, re.compile("^" + pattern + "$"), fn, admin))
 
     S = r"([A-Za-z0-9][A-Za-z0-9_.-]{0,62})"
+    # ---------- remote access: SSH over Pinggy, SSHX, extra Pinggy tunnels ----------
+    # These can take 30-90 s (installing OpenSSH, waiting for Pinggy), and Cloudflare cuts requests at 100 s,
+    # so each action runs as a background job on the bot loop and the page polls for the result.
+    access_jobs: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    access_jobs_lock = threading.Lock()
+
+    def job_clean():
+        now = time.time()
+        for k in [k for k, j in access_jobs.items() if now - j["ts"] > 900]:
+            access_jobs.pop(k, None)
+
+    def job_public(j):
+        return {"state": j["state"], "result": j.get("result"), "error": j.get("error")}
+
+    def start_job(uid: str, name: str, kind: str, factory):
+        key = (name, kind)
+        with access_jobs_lock:
+            job_clean()
+            cur = access_jobs.get(key)
+            if cur and cur["state"] == "running":
+                return job_public(cur)
+            if not limiter.allow(f"access:{uid}", 12, 600):
+                raise ApiError(429, "Too many connect attempts. Wait a few minutes.")
+            job = {"state": "running", "ts": time.time(), "uid": uid}
+            access_jobs[key] = job
+        try:
+            loop = m.bot.loop
+        except Exception:
+            job["state"], job["error"] = "error", "The bot is still starting. Try again in a few seconds."
+            return job_public(job)
+
+        async def runner():
+            try:
+                job["result"] = await asyncio.wait_for(factory(), 170)
+                job["state"] = "done"
+            except asyncio.TimeoutError:
+                job["state"], job["error"] = "error", "That took too long. Try again."
+            except Exception as exc:
+                job["state"] = "error"
+                job["error"] = re.sub(r"[`]+", "", str(exc))[:400] or "Something went wrong."
+                if not isinstance(exc, getattr(m, "AccessError", ())) and not isinstance(exc, getattr(getattr(m, "pinggy", None), "TunnelError", ())):
+                    m.logger.exception("web access job failed")
+            job["ts"] = time.time()
+        asyncio.run_coroutine_threadsafe(runner(), loop)
+        return job_public(job)
+
+    def get_job(uid: str, name: str, kind: str):
+        with access_jobs_lock:
+            j = access_jobs.get((name, kind))
+            if not j or j["uid"] != uid:
+                return {"state": "none"}
+            return job_public(j)
+
+    def api_access_start(uid, sess, h, body, name, kind):
+        owner, v = access(uid, name)
+        not_suspended(uid, v)
+        c = v["container_name"]
+        if kind == "ssh":
+            fac = lambda: m.run_ssh_access(c)
+        elif kind == "sshx":
+            fac = lambda: m.run_sshx_access(c)
+        else:
+            raise ApiError(404, "Unknown access type.")
+        audit(uid, "access-" + kind, name, "")
+        return start_job(uid, name, kind, fac)
+
+    def api_access_get(uid, sess, h, body, name, kind):
+        access(uid, name)
+        if kind not in ("ssh", "sshx"):
+            raise ApiError(404, "Unknown access type.")
+        return get_job(uid, name, kind)
+
+    def need_pinggy():
+        if not getattr(m, "pinggy", None):
+            raise ApiError(503, "Pinggy tunnels are not available on this host.")
+        return m.pinggy
+
+    def api_tunnels(uid, sess, h, body, name):
+        owner, v = access(uid, name)
+        p = need_pinggy()
+        if v.get("suspended") and not m.is_staff(uid):
+            return {"tunnels": [], "token": bool(getattr(m, "PINGGY_TOKEN", "")), "running": False}
+        running = call(m.get_container_status(v["container_name"]), 20) == "running"
+        items = call(p.listing(v["container_name"]), 30) if running else []
+        return {"tunnels": items, "token": bool(getattr(m, "PINGGY_TOKEN", "")), "running": running}
+
+    def api_tunnel_add(uid, sess, h, body, name):
+        owner, v = access(uid, name)
+        not_suspended(uid, v)
+        p = need_pinggy()
+        try:
+            port = int(body.get("port"))
+        except (TypeError, ValueError):
+            raise ApiError(400, "Enter a port number between 1 and 65535.")
+        if not limiter.allow("tunnel:" + uid, 20, 600):
+            raise ApiError(429, "Too many tunnel changes. Wait a few minutes.")
+        try:
+            call(p.start(v["container_name"], port), 150)
+            found = call(p.wait_address(v["container_name"], port, 25), 40)
+        except p.TunnelError as exc:
+            raise ApiError(400, str(exc))
+        audit(uid, "tunnel-add", name, str(port))
+        return {"ok": True, "tunnel": found, "pending": found is None}
+
+    def api_tunnel_delete(uid, sess, h, body, name, port):
+        owner, v = access(uid, name)
+        not_suspended(uid, v)
+        p = need_pinggy()
+        try:
+            call(p.stop(v["container_name"], int(port)), 30)
+        except p.TunnelError as exc:
+            raise ApiError(400, str(exc))
+        audit(uid, "tunnel-remove", name, port)
+        return {"ok": True}
+
     route("GET", "/api/me", api_me)
     route("GET", "/api/servers", api_servers)
     route("GET", f"/api/servers/{S}", api_server)
@@ -759,6 +874,11 @@ def setup(m):
     route("GET", f"/api/servers/{S}/forwards", api_forwards)
     route("POST", f"/api/servers/{S}/forwards", api_forward_add)
     route("DELETE", f"/api/servers/{S}/forwards/([0-9]+)", api_forward_delete)
+    route("POST", f"/api/servers/{S}/access/(ssh|sshx)", api_access_start)
+    route("GET", f"/api/servers/{S}/access/(ssh|sshx)", api_access_get)
+    route("GET", f"/api/servers/{S}/tunnels", api_tunnels)
+    route("POST", f"/api/servers/{S}/tunnels", api_tunnel_add)
+    route("DELETE", f"/api/servers/{S}/tunnels/([0-9]+)", api_tunnel_delete)
     route("GET", f"/api/servers/{S}/app", api_app)
     route("POST", f"/api/servers/{S}/app/install", api_app_install)
     route("POST", f"/api/servers/{S}/app/retry", api_app_retry)

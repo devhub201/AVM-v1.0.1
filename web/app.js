@@ -129,7 +129,7 @@ async function enter(quiet){
 async function loadTab(){
   const s=srv(st.sid);if(!s)return;
   try{
-    if(st.tab==="network")TD.fw=await api("GET",`/api/servers/${s.id}/forwards`);
+    if(st.tab==="network"){TD.fw=await api("GET",`/api/servers/${s.id}/forwards`);try{TD.tn=await api("GET",`/api/servers/${s.id}/tunnels`)}catch(e){TD.tn={tunnels:[],err:e.message}}}
     else if(st.tab==="snapshots")TD.sn=await api("GET",`/api/servers/${s.id}/snapshots`);
     else if(st.tab==="apps"&&s.mine&&ME.ptero)TD.app=(await api("GET",`/api/servers/${s.id}/app?check=1`)).app;
   }catch(e){TD.err=e.message;if(st.tab==="snapshots")TD.sn={snapshots:[],max:ME.max_snaps,err:e.message};if(st.tab==="apps")TD.app={state:"none",err:e.message}}
@@ -222,10 +222,30 @@ function tConsole(s){const ok=s.status==="running"&&!s.suspended;const h=CON[s.i
   <form id="tform"><span>root@${esc(s.name)}:~#</span><input id="tin" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command" placeholder="${ok?"Type a command":"Server is not running"}" ${ok?"":"disabled"}></form></div>`}
 
 function tNetwork(s){const f=TD.fw||{forwards:[],ip:s.ip,max:8};
-  return `<div class="card pad"><h3>Port forwards <span class="sub">${f.forwards.length} of ${f.max} used</span></h3>
+  return tAccess(s)+tTunnels(s)+`<div class="card pad" style="margin-top:16px"><h3>Port forwards <span class="sub">${f.forwards.length} of ${f.max} used</span></h3>
   <div class="tw"><table class="t"><thead><tr><th>Public address</th><th>Server port</th><th></th></tr></thead><tbody>
   ${f.forwards.length?f.forwards.map(r=>`<tr><td class="mono">${esc(f.ip)}:${r.host_port}</td><td class="mono">${r.vps_port}${r.vps_port===22?' <span class="tag">SSH</span>':""}</td><td style="text-align:right">${r.vps_port===22||!s.mine&&!ME.admin?"":`<button class="btn sm bad" data-fwdel="${r.id}">${ic("trash")}Remove</button>`}</td></tr>`).join(""):'<tr><td colspan="3" class="muted">No ports are forwarded yet.</td></tr>'}</tbody></table></div>
   ${s.mine||ME.admin?`<form id="fwform" class="row" style="margin-top:18px;padding-top:18px;border-top:1px solid var(--line)"><div class="field" style="margin:0;flex:1;min-width:160px"><label>Server port</label><input class="input mono" id="fwp" inputmode="numeric" placeholder="e.g. 25565" required></div><button class="btn pri" style="align-self:flex-end" type="submit">${ic("plus")}Add port</button></form>`:""}</div>`}
+
+function tAccess(s){const ok=s.status==="running"&&!s.suspended,b=k=>BUSY["acc"+k]?"disabled":"";
+  return `<div class="card pad"><h3>Remote access</h3><p class="muted" style="margin:0 0 14px">No public IP needed. SSH goes through Pinggy. SSHX opens a terminal in your browser.</p>
+  ${ok?"":'<p class="muted">Start the server first.</p>'}<div class="row"><button class="btn pri" data-acc="ssh" ${ok&&!BUSY.accssh?"":"disabled"}>${ic("term")}${BUSY.accssh?"Connecting...":"SSH (Pinggy)"}</button><button class="btn" data-acc="sshx" ${ok&&!BUSY.accsshx?"":"disabled"}>${ic("net")}${BUSY.accsshx?"Connecting...":"SSHX web terminal"}</button></div>
+  ${BUSY.accssh||BUSY.accsshx?'<p class="muted" style="margin:12px 0 0">This can take up to a minute the first time.</p>':""}</div>`}
+function tTunnels(s){const d=TD.tn||{tunnels:[]},can=s.mine||ME.admin;
+  return `<div class="card pad" style="margin-top:16px"><h3>Pinggy tunnels <span class="sub">public address for any port</span></h3>
+  <p class="muted" style="margin:0 0 12px">Game servers, panels, anything: players join with the address below. ${d.token?"":"Free tunnels get a new port about every hour, so check this list before sharing it."}</p>
+  ${d.err?`<p class="muted">${esc(d.err)}</p>`:""}<div class="tw"><table class="t"><thead><tr><th>Public address</th><th>Server port</th><th></th></tr></thead><tbody>
+  ${(d.tunnels||[]).length?d.tunnels.map(r=>`<tr><td class="mono">${r.host?`${esc(r.host)}:${r.public_port} <button class="btn sm" data-cp="${esc(r.host+":"+r.public_port)}">${ic("copy")}</button>`:`<span class="muted">${r.alive?"Connecting...":"Not connected"}${r.error?" - "+esc(r.error):""}</span>`}</td><td class="mono">${r.port}</td><td style="text-align:right">${can?`<button class="btn sm bad" data-tndel="${r.port}">${ic("trash")}Remove</button>`:""}</td></tr>`).join(""):'<tr><td colspan="3" class="muted">No tunnels yet.</td></tr>'}</tbody></table></div>
+  ${can&&!s.suspended?`<form id="tnform" class="row" style="margin-top:18px;padding-top:18px;border-top:1px solid var(--line)"><div class="field" style="margin:0;flex:1;min-width:160px"><label>Server port</label><input class="input mono" id="tnp" inputmode="numeric" placeholder="e.g. 25565" required></div><button class="btn pri" style="align-self:flex-end" type="submit">${ic("plus")}Add tunnel</button></form>`:""}</div>`}
+async function runAccess(kind){const sid=st.sid;BUSY["acc"+kind]=1;render(true);
+  try{let j=await api("POST",`/api/servers/${sid}/access/${kind}`,{});
+    for(let i=0;i<70&&j.state==="running";i++){await new Promise(r=>setTimeout(r,2500));j=await api("GET",`/api/servers/${sid}/access/${kind}`)}
+    delete BUSY["acc"+kind];if(st.sid===sid)render(true);
+    if(j.state==="done")showAccess(kind,j.result,sid);else toast(esc(j.error||"That took too long. Try again."),"bad")}
+  catch(e){delete BUSY["acc"+kind];if(st.sid===sid)render(true);toast(esc(e.message),"bad")}}
+function showAccess(kind,r,sid){const row=(l,v,sec)=>`<div class="cred" style="margin-bottom:8px"><div><small>${l}</small><code>${sec?`<span class="blur" data-pw>${esc(v)}</span>`:esc(v)}</code></div><button data-cp="${esc(v)}" aria-label="Copy">${ic("copy")}</button></div>`;
+  if(kind==="ssh")modal(`<h3>SSH is ready</h3><p>Run this in any terminal. Pinggy gives the address, so no public IP is needed.</p>${row("Command",`ssh root@${r.host} -p ${r.port}`)}${row("Password",r.password,1)}<p class="muted" style="font-size:12.5px">Free Pinggy links last about 60 minutes. Press SSH again for a fresh address.</p><div class="acts"><button class="btn pri" onclick="this.closest('.scrim').remove()">Done</button></div>`);
+  else modal(`<h3>Web terminal is ready</h3><p>Open the link to get a terminal in your browser. Anyone with the link can use it, so keep it private.</p>${row("SSHX link",r.url)}<div class="acts"><a class="btn pri" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open terminal</a><button class="btn" onclick="this.closest('.scrim').remove()">Close</button></div>`)}
 
 function tSnaps(s){const d=TD.sn||{snapshots:[],max:3};
   return `<div class="card pad"><h3>Snapshots <span class="sub">${d.snapshots.length} of ${d.max} used</span>${s.mine||ME.admin?`<button class="btn pri sm" style="margin-left:12px" data-snap>${ic("cam")}Create snapshot</button>`:""}</h3>
@@ -245,17 +265,19 @@ function tApps(s){
     <div class="bar" style="height:8px"><i style="--w:${Math.round(Math.max(0,(a.step||1)-1)/steps.length*100)}%"></i></div>
     <div class="prog">${steps.map((n,k)=>{const i=k+1;const sk=skip.has(i);return `<div class="stp ${sk?"":i<a.step?"done":i===a.step?"now":""}"><i>${i<a.step&&!sk?ic("check"):""}</i>${esc(n)}${sk?' <span class="muted">(skipped)</span>':""}</div>`}).join("")}</div>
     ${failed?`<p style="color:var(--bad);margin:0 0 8px"><b>${esc(a.error||"")}</b></p><pre class="mono" style="white-space:pre-wrap;background:var(--bg);padding:12px;border-radius:10px;border:1px solid var(--line);font-size:12px;overflow:auto;max-height:200px">${esc(a.log||"")}</pre><div class="row" style="margin-top:12px"><button class="btn pri" data-retry>${ic("restart")}Retry from this step</button></div>`:`<p class="muted" style="margin:0">This takes 10 to 20 minutes. You can leave this page, the install keeps running.</p>`}</div>`}
-  if(a.state==="active"){return `<div class="banner ok"><div class="bi">${ic("server")}</div><div class="tx"><b>Pterodactyl panel <span class="tag g">Active</span> <span class="tag">${a.mode==="cloudflare"?"Cloudflare":"Default IP"}</span></b><small>${esc(a.url||"")}</small></div>
+  if(a.state==="active"){return `<div class="banner ok"><div class="bi">${ic("server")}</div><div class="tx"><b>Pterodactyl panel <span class="tag g">Active</span> <span class="tag">${a.mode==="cloudflare"?"Cloudflare":a.mode==="pinggy"?"Pinggy":"Default IP"}</span></b><small>${esc(a.url||"")}</small></div>
     <a class="btn pri" href="${esc(a.url||"#")}" target="_blank" rel="noopener">Open panel</a></div>
     <div class="card pad"><h3>Panel login</h3><p class="muted" style="margin:0 0 14px">Your admin email and password for the panel. Change the password after you sign in.</p><button class="btn pri" data-creds>${ic("key")}Show login</button></div>`}
   /* wizard */
-  const cf=WZ.mode==="cloudflare";
+  const cf=WZ.mode==="cloudflare",pg=WZ.mode==="pinggy";
   const w=(k,d)=>esc(WZ[k]!==undefined?WZ[k]:d);
   return `<div class="hello" style="margin-top:0"><div><h1 style="font-size:20px">Install Pterodactyl panel and Wings</h1><p>Game server panel with Docker, MariaDB and PHP on this server.</p></div></div>
   ${a.ready===false?`<div class="banner"><div class="bi">${ic("alert")}</div><div class="tx"><b>Not ready yet</b><small>${esc(a.ready_msg||"")}</small></div></div>`:""}${a.err?`<p class="muted">${esc(a.err)}</p>`:""}
   <form id="wzform" class="card pad"><h3>1. How should people reach the panel?</h3>
-  <div class="grid g2e" style="margin-bottom:6px"><div class="opt ${cf?"":"sel"}" data-wzmode="default"><div class="ic">${ic("net")}</div><div><b>Default IP</b><p>Use this node's IP and a forwarded port. No domain needed.</p></div><div class="chk">${cf?"":ic("check")}</div></div>
+  <div class="grid g2e" style="margin-bottom:6px"><div class="opt ${cf||pg?"":"sel"}" data-wzmode="default"><div class="ic">${ic("net")}</div><div><b>Default IP</b><p>Use this node's IP and a forwarded port. No domain needed.</p></div><div class="chk">${cf||pg?"":ic("check")}</div></div>
+  <div class="opt ${pg?"sel":""}" data-wzmode="pinggy"><div class="ic">${ic("net")}</div><div><b>Pinggy (no public IP)</b><p>Free public address for the panel and game ports through Pinggy tunnels.</p></div><div class="chk">${pg?ic("check"):""}</div></div>
   <div class="opt ${cf?"sel":""}" data-wzmode="cloudflare"><div class="ic">${ic("cloud")}</div><div><b>Cloudflare Tunnel</b><p>Your own domain with HTTPS, through a tunnel token.</p></div><div class="chk">${cf?ic("check"):""}</div></div></div>
+  ${pg?`<div class="sub2"><p class="muted" style="margin:0;font-size:12.5px">The panel gets an address like name.a.pinggy.link:12345. Free Pinggy changes the port about every hour, so the Pinggy tunnels list on the Network tab always shows the current one. A Pinggy token on the host removes that limit.</p></div>`:""}
   ${cf?`<div class="sub2"><div class="field"><label>Tunnel token</label><textarea class="input mono" id="wz_cf_token" rows="3" style="height:auto;padding:10px" placeholder="eyJ... (Zero Trust > Networks > Tunnels)">${w("cf_token","")}</textarea></div>
   <div class="grid g2e"><div class="field"><label>Panel domain</label><input class="input mono" id="wz_panel_fqdn" placeholder="panel.yourdomain.com" value="${w("panel_fqdn","")}"></div><div class="field"><label>Wings domain (different name)</label><input class="input mono" id="wz_wings_fqdn" placeholder="node.yourdomain.com" value="${w("wings_fqdn","")}"></div></div>
   <p class="muted" style="margin:0;font-size:12.5px">In your tunnel add two Public Hostnames (HTTP only): panel domain to localhost:80, Wings domain to localhost:8080.</p></div>`:""}
@@ -382,6 +404,8 @@ document.addEventListener("click",e=>{
   if(el=t.closest("[data-toast]")){toast(el.dataset.toast);return}
   if(el=t.closest("[data-reveal]")){const c=$("#"+el.dataset.reveal);c.textContent=c.textContent.startsWith("•")?c.dataset.v:"•".repeat(12);return}
   if(t.closest("[data-logout]")){api("POST","/api/logout",{}).finally(()=>{ME=null;S=[];location.hash="";render()});return}
+  if(el=t.closest("[data-acc]")){if(!BUSY["acc"+el.dataset.acc])runAccess(el.dataset.acc);return}
+  if(el=t.closest("[data-tndel]")){const p=el.dataset.tndel;confirmBox("Remove this tunnel?","The public address stops working.","Remove",async()=>{await api("DELETE",`/api/servers/${st.sid}/tunnels/${p}`);toast("Tunnel removed");await refresh()});return}
   if(el=t.closest("[data-fwdel]")){const id=el.dataset.fwdel;confirmBox("Remove this port?","The public port stops forwarding to your server.","Remove",async()=>{await api("DELETE",`/api/servers/${st.sid}/forwards/${id}`);toast("Port removed");await refresh()});return}
   if(t.closest("[data-snap]")){askBox("Create snapshot","Name it, or leave empty for an automatic name.","before-update","Create",async v=>{toast("Creating snapshot, this can take a minute");await api("POST",`/api/servers/${st.sid}/snapshots`,{name:v});toast("Snapshot created");confetti(innerWidth/2,innerHeight/3,60);await refresh()});return}
   if(el=t.closest("[data-restore]")){const n=el.dataset.restore;confirmBox("Restore "+n+"?","The server goes back to that point. Changes since then are lost.","Restore",async()=>{toast("Restoring, please wait");await api("POST",`/api/servers/${st.sid}/snapshots/${n}/restore`,{});toast("Restored");await refresh()});return}
@@ -401,6 +425,7 @@ document.addEventListener("submit",async e=>{
       const out=$("#tout");out.insertAdjacentHTML("beforeend",`<div><span class="p">root@${esc(s.name)}:~#</span> ${esc(cmd)}</div>`);out.scrollTop=out.scrollHeight;
       try{const j=await api("POST",`/api/servers/${s.id}/exec`,{cmd});const txt=(j.out||"").replace(/\s+$/,"");(txt?txt.split("\n"):[j.rc===0?"":"(no output)"]).forEach(l=>{h.push({t:l,c:j.rc?"e":""})});if(j.rc)h.push({t:"exit code "+j.rc,c:"d"})}catch(x){h.push({t:x.message,c:"e"})}
       if(h.length>400)h.splice(0,h.length-400);const o2=$("#tout");if(o2){o2.innerHTML=h.map(l=>`<div class="${l.c||""}">${l.p?`<span class="p">${esc(l.p)}</span> `:""}${esc(l.t)}</div>`).join("");o2.scrollTop=o2.scrollHeight}const i2=$("#tin");if(i2){i2.disabled=false;i2.focus()}}
+    else if(f.id==="tnform"){const b=f.querySelector("[type=submit]");b.disabled=true;try{const j=await api("POST",`/api/servers/${st.sid}/tunnels`,{port:$("#tnp").value});toast(j.pending?"Tunnel started. The address shows up in a few seconds.":"Tunnel created");await refresh()}finally{b.disabled=false}}
     else if(f.id==="fwform"){await api("POST",`/api/servers/${st.sid}/forwards`,{port:$("#fwp").value});toast("Port forward created");await refresh()}
     else if(f.id==="rpform"){await api("POST",`/api/servers/${st.sid}/password`,{password:$("#npw").value});toast("Root password changed");$("#npw").value=""}
     else if(f.id==="wzform"){readWZ();const b=f.querySelector("[type=submit]");b.disabled=true;

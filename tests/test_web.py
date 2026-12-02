@@ -132,7 +132,7 @@ def make_fake(tmp, cfg=None):
 
     async def prepare_plan(owner, c, answers, mode, cf=None):
         ps["calls"].append(("plan", mode, cf))
-        return {"mode": mode, "ip": m.YOUR_SERVER_IP, "panel_url": "http://103.21.44.18:41900" if mode == "default" else "https://" + cf["panel_domain"],
+        return {"mode": mode, "ip": m.YOUR_SERVER_IP, "panel_url": "http://103.21.44.18:41900" if mode == "default" else ("http://abc.a.pinggy.link:1234" if mode == "pinggy" else "https://" + cf["panel_domain"]),
                 "api_port": 8080, "sftp_port": 2022, "game_ports": []}
 
     async def start_install(c, owner, requester, answers, plan, channel):
@@ -165,6 +165,56 @@ def make_fake(tmp, cfg=None):
         validate_answers=lc_ptero.validate_answers, parse_cf_token=lc_ptero.parse_cf_token, parse_domains=lc_ptero.parse_domains,
         redact=lambda t, s: t.replace("secret-token-123", "***"),
     )
+    class AccessError(Exception):
+        pass
+
+    m.AccessError = AccessError
+    m.PINGGY_TOKEN = ""
+    m.PINGGY_HOSTS = ["free.pinggy.io", "a.pinggy.io"]
+    m.PINGGY_USER = "tcp"
+    m.parse_pinggy_log = lambda t: (lambda x: (x.group(1), int(x.group(2))) if x else None)(re.search(r"tcp://([\w.-]+):(\d+)", t))
+    m.sh_install_missing = lambda names: "true"
+    tun = {"live": {}, "scripts": []}
+    state["tun"] = tun
+
+    async def get_container_status(name):
+        return state["status"].get(name, "stopped")
+
+    async def cexec(container, script, timeout, what):
+        tun["scripts"].append(script)
+        if "pkill" not in script and script.startswith("D=/root/.lc_pinggy; P="):
+            port = int(re.match(r"D=\S+ P=(\d+)|D=\S+; P=(\d+)", script.split("\n")[0]).group(0).split("P=")[1].strip(";"))
+            if port in tun["live"]:
+                return 0, "REUSE\n", ""
+            tun["live"][port] = 40000 + port
+            return 0, "STARTED\n", ""
+        if "pkill" in script:
+            port = int(re.search(r"P=(\d+)", script).group(1))
+            tun["live"].pop(port, None)
+            return 0, "STOPPED\n", ""
+        if "##T" in script:
+            return 0, "".join(f"##T {pt} 1\ntcp://abc.a.pinggy.link:{pub}\n" for pt, pub in sorted(tun["live"].items())), ""
+        return 0, "", ""
+
+    async def ensure_dns(container, host):
+        return None
+
+    m.get_container_status, m.cexec, m.ensure_dns = get_container_status, cexec, ensure_dns
+    import lc_pinggy
+    lc_pinggy.setup(m)
+    acc = {"ssh_fail": False}
+    state["acc"] = acc
+
+    async def run_ssh_access(c):
+        await asyncio.sleep(0.2)
+        if acc["ssh_fail"]:
+            raise AccessError("Pinggy did not return an address.")
+        return {"host": "xyz.a.pinggy.link", "port": 43210, "password": "rootpw-1", "reused": False}
+
+    async def run_sshx_access(c):
+        return {"url": "https://sshx.io/s/abc#key", "reused": False}
+
+    m.run_ssh_access, m.run_sshx_access = run_ssh_access, run_sshx_access
     m._ps, m._state, m._cmds = ps, state, cmds
     return m
 
@@ -438,6 +488,85 @@ def test_pterodactyl_cloudflare_mode(env):
     assert s == 200 and j["generated_password"] is None and j["app"]["mode"] == "cloudflare"
     kinds = [x for x in m._ps["calls"] if x[0] == "plan"][-1]
     assert kinds[1] == "cloudflare" and kinds[2]["panel_domain"] == "panel.example.com"
+
+
+def wait_job(c, path):
+    import time
+    for _ in range(40):
+        s, j, _ = c.req("GET", path)
+        if j.get("state") != "running":
+            return s, j
+        time.sleep(0.15)
+    raise AssertionError("job never finished")
+
+
+def test_ssh_and_sshx_access(env):
+    m, port = env
+    c, _ = login_link(m, port, USER)
+    s, j, _ = c.req("POST", "/api/servers/free-1/access/ssh", {})
+    assert s == 200 and j["state"] == "running"
+    s, j = wait_job(c, "/api/servers/free-1/access/ssh")
+    assert j["state"] == "done" and j["result"]["port"] == 43210 and j["result"]["password"] == "rootpw-1"
+    s, j, _ = c.req("POST", "/api/servers/free-1/access/sshx", {})
+    s, j = wait_job(c, "/api/servers/free-1/access/sshx")
+    assert j["state"] == "done" and j["result"]["url"].startswith("https://sshx.io/")
+    m._state["acc"]["ssh_fail"] = True
+    c.req("POST", "/api/servers/free-1/access/ssh", {})
+    s, j = wait_job(c, "/api/servers/free-1/access/ssh")
+    assert j["state"] == "error" and "Pinggy" in j["error"]
+    # someone who cannot see the server learns nothing, and another user cannot read this user's result
+    o, _ = login_link(m, port, "9999")
+    assert o.req("POST", "/api/servers/free-1/access/ssh", {})[0] == 404
+    assert o.req("GET", "/api/servers/free-1/access/sshx")[0] == 404
+    t, _ = login_link(m, port, OTHER)      # shared user may connect, but never reads the owner's earlier credentials
+    assert t.req("GET", "/api/servers/free-1/access/sshx")[1]["state"] == "none"
+    # suspended servers are refused
+    m.vps_data[USER][0]["suspended"] = True
+    try:
+        assert c.req("POST", "/api/servers/free-1/access/sshx", {})[0] == 403
+    finally:
+        m.vps_data[USER][0]["suspended"] = False
+
+
+def test_pinggy_tunnels(env):
+    m, port = env
+    c, _ = login_link(m, port, USER)
+    s, j, _ = c.req("GET", "/api/servers/free-1/tunnels")
+    assert s == 200 and j["tunnels"] == [] and j["running"] is True
+    assert c.req("POST", "/api/servers/free-1/tunnels", {"port": "abc"})[0] == 400
+    assert c.req("POST", "/api/servers/free-1/tunnels", {"port": 70000})[0] == 400
+    s, j, _ = c.req("POST", "/api/servers/free-1/tunnels", {"port": 22})
+    assert s == 400 and "SSH" in j["error"]
+    s, j, _ = c.req("POST", "/api/servers/free-1/tunnels", {"port": 25565})
+    assert s == 200 and j["tunnel"]["host"] == "abc.a.pinggy.link" and j["tunnel"]["public_port"] == 65565
+    s, j, _ = c.req("GET", "/api/servers/free-1/tunnels")
+    assert [t["port"] for t in j["tunnels"]] == [25565]
+    assert c.req("DELETE", "/api/servers/free-1/tunnels/25565")[0] == 200
+    assert c.req("GET", "/api/servers/free-1/tunnels")[1]["tunnels"] == []
+    # a stopped server cannot start a tunnel
+    a, _ = login_link(m, port, ADMIN)
+    s, j, _ = a.req("POST", "/api/servers/big-2/tunnels", {"port": 25565})
+    assert s == 400 and "Start" in j["error"]
+
+
+def test_pinggy_scripts_are_valid_shell():
+    import lc_pinggy, subprocess
+    for sc in (lc_pinggy.start_script(25565, ["free.pinggy.io", "a.pinggy.io"], "tcp"), lc_pinggy.stop_script(25565), lc_pinggy.LIST_SCRIPT):
+        r = subprocess.run(["sh", "-n"], input=sc, text=True, capture_output=True)
+        assert r.returncode == 0, r.stderr
+    got = lc_pinggy.parse_listing("##T 80 1\ntcp://x.a.pinggy.link:1234\n\n##T 25565 0\nssh: connect failed\n", lambda t: ("x.a.pinggy.link", 1234) if "1234" in t else None)
+    assert got[0]["port"] == 80 and got[0]["public_port"] == 1234 and got[1]["alive"] is False and "failed" in got[1]["error"]
+
+
+def test_pterodactyl_pinggy_mode(env):
+    m, port = env
+    m._ps["rec"].pop("free-1", None)
+    m._ps["st"] = ""
+    c, _ = login_link(m, port, USER)
+    body = {"mode": "pinggy", "email": "a@b.co", "user": "admin", "password": "Abcdef12345", "tz": "Asia/Kolkata", "wings": True}
+    s, j, _ = c.req("POST", "/api/servers/free-1/app/install", body)
+    assert s == 200
+    assert [x for x in m._ps["calls"] if x[0] == "plan"][-1][1] == "pinggy"
 
 
 def test_admin_features(env):

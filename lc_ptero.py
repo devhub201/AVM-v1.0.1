@@ -707,6 +707,35 @@ def setup(m):
             plan.update(api_port=ports[0], sftp_port=ports[1], game_ports=ports[2:])
         return plan
 
+    async def plan_pinggy(owner: str, container: str, wings: bool) -> Dict[str, Any]:
+        """Option 3: no public IP needed. Pinggy TCP tunnels give the panel (and SFTP and a game port) public addresses."""
+        pg = getattr(m, "pinggy", None)
+        if not pg:
+            raise RuntimeError("Pinggy tunnels are not available on this host.")
+        import asyncio, socket
+        try:
+            await pg.start(container, 80)
+        except pg.TunnelError as exc:
+            raise RuntimeError(str(exc))
+        found = await pg.wait_address(container, 80, 40)
+        if not found:
+            raise RuntimeError("Pinggy did not give an address for the panel. The free plan allows very few tunnels per IP. "
+                               "Add a Pinggy token with `./install.sh set pinggy_token <token>` and try again.")
+        try:
+            ip = await asyncio.get_running_loop().run_in_executor(None, socket.gethostbyname, found["host"])
+        except Exception:
+            ip = found["host"]
+        plan = {"mode": "pinggy", "ip": ip, "panel_url": f"http://{found['host']}:{found['public_port']}",
+                "api_port": 8080, "sftp_port": 2022, "game_ports": []}
+        if wings:
+            plan["game_ports"] = [25565]
+            for extra in (2022, 25565):     # best effort: the free plan may refuse more than one tunnel
+                try:
+                    await pg.start(container, extra)
+                except Exception:
+                    m.logger.warning("pinggy tunnel for %s port %s failed", container, extra)
+        return plan
+
     async def plan_cloudflare(owner: str, container: str, wings: bool, cf: Dict[str, Any]) -> Dict[str, Any]:
         """Option 2: panel and Wings API go through the tunnel. SFTP and game ports still need the bot's IP."""
         ip = m.YOUR_SERVER_IP
@@ -1088,6 +1117,8 @@ def setup(m):
             await ensure_nesting(container)
         if mode == "cloudflare":
             plan = await plan_cloudflare(owner, container, answers["wings"], cf or {})
+        elif mode == "pinggy":
+            plan = await plan_pinggy(owner, container, answers["wings"])
         else:
             plan = await plan_default_ip(owner, container, answers["wings"])
         plan["wings_expected"] = answers["wings"]

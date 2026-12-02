@@ -34,6 +34,14 @@ Free VPS rewards for **invites & boosts** • **Auto-deploy** • **Anti-mining 
 
 ---
 
+## 🆕 v1.4 — Pinggy everywhere (no public IP needed)
+
+- **Web panel, Network tab → Remote access:** *SSH (Pinggy)* gives `ssh root@host -p port` plus the root password, *SSHX web terminal* gives a browser terminal link. Both run as background jobs, so Cloudflare's 100 s limit never cuts them off.
+- **Pinggy tunnels:** add a tunnel for any server port (Minecraft 25565, SFTP 2022, anything) and get a public `host:port` that players can join. A watchdog inside the VPS reconnects by itself.
+- **Pterodactyl installer, option 3 "Pinggy":** the panel (and SFTP and a game port) get Pinggy addresses, so a host without a public IP can still run a panel.
+- **Free Pinggy limits (honest version):** a tunnel lasts about 60 minutes, then reconnects with a **new random port**; the free plan allows very few tunnels per IP. For stable addresses set a token: `./install.sh set pinggy_token <token>`.
+- Panel mode with Pinggy: the panel URL is fixed at install time. If the free port changes, open the Network tab for the current address.
+
 ## 🆕 v1.3 — Web panel (admin + customers)
 
 A real control panel at your own domain, running **inside the bot** (no extra service, no extra dependency) and shown through a **Cloudflare Tunnel**, so no port is opened on the server.
