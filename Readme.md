@@ -34,6 +34,11 @@ Free VPS rewards for **invites & boosts** • **Auto-deploy** • **Anti-mining 
 
 ---
 
+## 🆕 v1.4.1 — container start fails with "Failed to load kernel module 'netlink_diag'"
+
+LXD runs `modprobe` for every module in a container's `linux.kernel_modules` each time it starts. On a VPS (host is itself a container) there is no modprobe, so the start fails. The bot now lists modules only when modprobe exists and the host is not a container. Override with `./install.sh set lxc_kernel_modules off` (never), `auto` (default) or a list like `overlay,br_netfilter`.
+For containers made earlier: `lxc config unset <name> linux.kernel_modules` then `lxc start <name>`.
+
 ## 🆕 v1.4 — Pinggy everywhere (no public IP needed)
 
 - **Web panel, Network tab → Remote access:** *SSH (Pinggy)* gives `ssh root@host -p port` plus the root password, *SSHX web terminal* gives a browser terminal link. Both run as background jobs, so Cloudflare's 100 s limit never cuts them off.

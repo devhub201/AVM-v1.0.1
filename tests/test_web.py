@@ -569,6 +569,26 @@ def test_pterodactyl_pinggy_mode(env):
     assert [x for x in m._ps["calls"] if x[0] == "plan"][-1][1] == "pinggy"
 
 
+def test_kernel_modules_setting(tmp_path):
+    """The container start fails on a VPS when linux.kernel_modules lists modules (no modprobe). Setting controls it."""
+    import ast, shutil, subprocess
+    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "avm_bot.py")).read()
+    tree = ast.parse(src)
+    keep = [n for n in tree.body if (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "LXC_DEFAULT_MODULES")
+            or (isinstance(n, ast.FunctionDef) and n.name == "lxc_kernel_modules")]
+    assert len(keep) == 2
+    ns = {"re": re, "shutil": shutil, "subprocess": subprocess, "get_setting": lambda k, d=None: ns["cfg"].get(k, d), "cfg": {}}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "avm_bot", "exec"), ns)
+    f = ns["lxc_kernel_modules"]
+    ns["cfg"]["lxc_kernel_modules"] = "off"
+    assert f() == ""
+    ns["cfg"]["lxc_kernel_modules"] = "overlay, br_netfilter;rm -rf /"
+    assert f() == "overlay,br_netfilter,rm", f()   # custom list keeps plain module names only
+    ns["cfg"]["lxc_kernel_modules"] = "auto"
+    ns["shutil"] = type("S", (), {"which": staticmethod(lambda n: None)})
+    assert f() == "", "no modprobe means no module list"
+
+
 def test_admin_features(env):
     m, port = env
     a = login_admin(port)

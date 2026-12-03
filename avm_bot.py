@@ -77,7 +77,7 @@ STATUS_CHANNEL_ID = _to_int(_cfg('status_channel_id'))
 BRAND_ICON = "⚡"
 PRODUCT_NAME = "AVM"                      # short name kept
 PRODUCT_FULL_NAME = "Legacy Cloud VPS Manager"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 CODENAME = "Atlas"
 FOOTER_TEXT = f"{BOT_NAME} • AVM v{VERSION}"
 CHANGELOG = {
@@ -754,6 +754,35 @@ async def execute_lxc(command, timeout=120):
 
 # ============ LXC CONFIGURATION ============
 
+LXC_DEFAULT_MODULES = "overlay,loop,nf_nat,ip_tables,ip6_tables,netlink_diag,br_netfilter"
+
+
+def lxc_kernel_modules() -> str:
+    """Value for the container's linux.kernel_modules, or "" for none.
+
+    LXD runs `modprobe` for every listed module each time the container starts. When this host is itself a container
+    (a VPS) there is no modprobe and no right to load modules, so the start fails with
+    "Failed to load kernel module 'netlink_diag'". Setting `lxc_kernel_modules`:
+      auto (default): list the modules only when modprobe exists and this is not a container
+      off:            never list any (use this on a VPS or when the host already loaded the modules)
+      a,b,c:          exactly this list
+    """
+    mode = str(get_setting("lxc_kernel_modules", "auto") or "auto").strip()
+    if mode.lower() in ("off", "none", "0", "false"):
+        return ""
+    if mode.lower() != "auto":
+        return ",".join(m for m in re.split(r"[,\s;]+", mode) if re.fullmatch(r"[A-Za-z0-9_]+", m))
+    if not shutil.which("modprobe"):
+        return ""
+    try:
+        virt = subprocess.run(["systemd-detect-virt", "-c"], capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        virt = ""
+    if virt and virt != "none":
+        return ""
+    return LXC_DEFAULT_MODULES
+
+
 async def apply_lxc_config(container_name):
     try:
         await execute_lxc(f"lxc config set {container_name} security.nesting true")
@@ -767,7 +796,14 @@ async def apply_lxc_config(container_name):
             if "already exists" not in str(e).lower():
                 raise
         
-        await execute_lxc(f"lxc config set {container_name} linux.kernel_modules overlay,loop,nf_nat,ip_tables,ip6_tables,netlink_diag,br_netfilter")
+        modules = lxc_kernel_modules()
+        if modules:
+            try:
+                await execute_lxc(f"lxc config set {container_name} linux.kernel_modules {modules}")
+            except Exception as e:
+                logger.warning(f"Skipping linux.kernel_modules for {container_name}: {e}")
+        else:
+            logger.info(f"No kernel modules requested for {container_name} (setting lxc_kernel_modules={get_setting('lxc_kernel_modules', 'auto')})")
         
         raw_lxc_config = """
 lxc.apparmor.profile = unconfined
