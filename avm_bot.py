@@ -767,7 +767,7 @@ def lxc_kernel_modules() -> str:
       off:            never list any (use this on a VPS or when the host already loaded the modules)
       a,b,c:          exactly this list
     """
-    mode = str(get_setting("lxc_kernel_modules", "auto") or "auto").strip()
+    mode = str(_cfg("lxc_kernel_modules") or get_setting("lxc_kernel_modules", "auto") or "auto").strip()
     if mode.lower() in ("off", "none", "0", "false"):
         return ""
     if mode.lower() != "auto":
@@ -803,7 +803,7 @@ async def apply_lxc_config(container_name):
             except Exception as e:
                 logger.warning(f"Skipping linux.kernel_modules for {container_name}: {e}")
         else:
-            logger.info(f"No kernel modules requested for {container_name} (setting lxc_kernel_modules={get_setting('lxc_kernel_modules', 'auto')})")
+            logger.info(f"No kernel modules requested for {container_name} (lxc_kernel_modules={_cfg('lxc_kernel_modules') or get_setting('lxc_kernel_modules', 'auto')})")
         
         raw_lxc_config = """
 lxc.apparmor.profile = unconfined

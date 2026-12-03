@@ -577,7 +577,8 @@ def test_kernel_modules_setting(tmp_path):
     keep = [n for n in tree.body if (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "LXC_DEFAULT_MODULES")
             or (isinstance(n, ast.FunctionDef) and n.name == "lxc_kernel_modules")]
     assert len(keep) == 2
-    ns = {"re": re, "shutil": shutil, "subprocess": subprocess, "get_setting": lambda k, d=None: ns["cfg"].get(k, d), "cfg": {}}
+    ns = {"re": re, "shutil": shutil, "subprocess": subprocess, "get_setting": lambda k, d=None: ns["cfg"].get(k, d), "cfg": {}, "file": {},
+          "_cfg": lambda k, d="": ns["file"].get(k, d)}
     exec(compile(ast.Module(body=keep, type_ignores=[]), "avm_bot", "exec"), ns)
     f = ns["lxc_kernel_modules"]
     ns["cfg"]["lxc_kernel_modules"] = "off"
@@ -585,6 +586,9 @@ def test_kernel_modules_setting(tmp_path):
     ns["cfg"]["lxc_kernel_modules"] = "overlay, br_netfilter;rm -rf /"
     assert f() == "overlay,br_netfilter,rm", f()   # custom list keeps plain module names only
     ns["cfg"]["lxc_kernel_modules"] = "auto"
+    ns["file"]["lxc_kernel_modules"] = "off"      # config.json (./install.sh set ...) wins
+    assert f() == ""
+    ns["file"].clear()
     ns["shutil"] = type("S", (), {"which": staticmethod(lambda n: None)})
     assert f() == "", "no modprobe means no module list"
 
