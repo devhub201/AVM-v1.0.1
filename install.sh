@@ -386,8 +386,10 @@ for k in ("razorpay_key_secret", "stripe_secret_key", "paypal_secret", "cf_tunne
     if d.get(k):
         d[k] = "•••• hidden ••••"
 w = max(len(k) for k in d) if d else 0
+DIM = "\033[38;5;245m\u2014\033[0m"
 for k, v in d.items():
-    print(f"  \033[38;5;141m{k.ljust(w)}\033[0m  {v if v != '' else '\033[38;5;245m—\033[0m'}")
+    shown = v if v != "" else DIM
+    print("  \033[38;5;141m" + k.ljust(w) + "\033[0m  " + str(shown))
 PY
   echo
 }
