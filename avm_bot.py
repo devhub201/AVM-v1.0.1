@@ -61,11 +61,17 @@ def _to_int(value, default: int = 0) -> int:
 
 
 DISCORD_TOKEN = _cfg('token')
-BOT_NAME = _cfg('brand_name', 'Legacy Cloud')
-if BOT_NAME.strip().lower() in ('axionhost', 'axion host'):    # the hosting brand was renamed
-    BOT_NAME = 'Legacy Cloud'
+BOT_NAME = _cfg('brand_name', 'AxionHost')
+if BOT_NAME.strip().lower() in ('legacy cloud', 'legacycloud', 'axion host'):    # the hosting brand is AxionHost again
+    BOT_NAME = 'AxionHost'
 PREFIX = _cfg('prefix', '.')
 YOUR_SERVER_IP = _cfg('server_ip')
+
+
+def external_address(host_port) -> str:
+    """Address players use for a forwarded port. lc_playit replaces this with the playit.gg address when one exists."""
+    return f"{YOUR_SERVER_IP}:{host_port}" if YOUR_SERVER_IP else str(host_port)
+
 MAIN_ADMIN_ID = _cfg('main_admin_id', '1405866008127864852')
 VPS_USER_ROLE_ID = ''
 DEFAULT_STORAGE_POOL = _cfg('storage_pool', 'default')
@@ -76,11 +82,15 @@ STATUS_CHANNEL_ID = _to_int(_cfg('status_channel_id'))
 
 BRAND_ICON = "⚡"
 PRODUCT_NAME = "AVM"                      # short name kept
-PRODUCT_FULL_NAME = "Legacy Cloud VPS Manager"
-VERSION = "1.4.1"
+PRODUCT_FULL_NAME = "AxionHost VPS Manager"
+VERSION = "1.5.0"
 CODENAME = "Atlas"
 FOOTER_TEXT = f"{BOT_NAME} • AVM v{VERSION}"
 CHANGELOG = {
+    "1.5.0": ["Brand is AxionHost again (bot, installer, web panel)",
+              "playit.gg addresses: .playit setup once, then every port forward gets a public address automatically",
+              "Panel designer .panelui: Nebula and 7 more themes, background image, glass blur, panel name",
+              "Node self-heal (wings-heal) installed with the panel: checks Wings every 5 minutes; .wheal repairs now"],
     "1.1.0": ["Renamed to Legacy Cloud (brand, footer, container names)",
               "Animated GIF emoji pack drawn by the bot (.emoji install) — every embed, button and dropdown uses it",
               "Multi-node: add LXC / Docker / KVM machines over SSH, Pinggy or SSHX (.node)",
@@ -3874,7 +3884,7 @@ async def ports_command(ctx, subcmd: str = None, *args):
                 description=f"VPS #{vps_num} port {vps_port} (TCP/UDP) forwarded to host port {host_port}.",
                 color=0x00ff88
             )
-            embed.add_field(name="⌯⌲ Access", value=f"External: {YOUR_SERVER_IP}:{host_port} → VPS:{vps_port} (TCP & UDP)", inline=False)
+            embed.add_field(name="⌯⌲ Access", value=f"External: {external_address(host_port)} → VPS:{vps_port} (TCP & UDP)", inline=False)
             embed.add_field(name="⌯⌲ Quota Update", value=f"Used: {used + 1}/{allocated}", inline=False)
             if THUMBNAIL and THUMBNAIL.startswith(('http://', 'https://')):
                 embed.set_thumbnail(url=THUMBNAIL)
@@ -3900,7 +3910,7 @@ async def ports_command(ctx, subcmd: str = None, *args):
             for f in forwards:
                 vps_num = next((i+1 for i, v in enumerate(vps_data.get(user_id, [])) if v['container_name'] == f['vps_container']), 'Unknown')
                 created = datetime.fromisoformat(f['created_at']).strftime('%Y-%m-%d %H:%M')
-                text.append(f"**ID {f['id']}** - VPS #{vps_num}: {f['vps_port']} (TCP/UDP) → {f['host_port']} (Created: {created})")
+                text.append(f"**ID {f['id']}** - VPS #{vps_num}: {f['vps_port']} (TCP/UDP) → {external_address(f['host_port'])} (Created: {created})")
             
             embed.add_field(name="⌯⌲ Active Forwards", value="\n".join(text[:10]), inline=False)
             if len(forwards) > 10:
@@ -6554,29 +6564,39 @@ try:
     import lc_premium
     lc_premium.setup(_lc_mod)
 except Exception:
-    logger.exception("Legacy Cloud premium layer failed to load (is Pillow installed? pip install -r requirements.txt)")
+    logger.exception("AxionHost premium layer failed to load (is Pillow installed? pip install -r requirements.txt)")
 try:
     import lc_nodes
     lc_nodes.setup(_lc_mod)
     if hasattr(bot, 'lc_post_creation'):
         lc_nodes.ON_CREATED.append(bot.lc_post_creation)
 except Exception:
-    logger.exception("Legacy Cloud node layer failed to load")
+    logger.exception("AxionHost node layer failed to load")
 try:
     import lc_pinggy
     lc_pinggy.setup(_lc_mod)
 except Exception:
-    logger.exception("Legacy Cloud Pinggy tunnels failed to load")
+    logger.exception("AxionHost Pinggy tunnels failed to load")
 try:
     import lc_ptero
     lc_ptero.setup(_lc_mod)
 except Exception:
-    logger.exception("Legacy Cloud Pterodactyl installer failed to load")
+    logger.exception("AxionHost Pterodactyl installer failed to load")
+try:
+    import lc_playit
+    lc_playit.setup(_lc_mod)
+except Exception:
+    logger.exception("AxionHost playit.gg addresses failed to load")
+try:
+    import lc_panelui
+    lc_panelui.setup(_lc_mod)
+except Exception:
+    logger.exception("AxionHost panel designer failed to load")
 try:
     import lc_web
     lc_web.setup(_lc_mod)
 except Exception:
-    logger.exception("Legacy Cloud web panel failed to load")
+    logger.exception("AxionHost web panel failed to load")
 
 # ============ RUN THE BOT ============
 

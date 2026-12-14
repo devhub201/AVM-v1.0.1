@@ -1,4 +1,4 @@
-"""Legacy Cloud premium layer for AVM.
+"""AxionHost premium layer for AVM.
 
 * Animated (GIF) custom emojis drawn by the bot itself (lc_icons + lc_icons_extra)
 * Every unicode icon in every embed / button / dropdown is swapped for its animated twin
@@ -200,8 +200,8 @@ async def install_pack(bot, guild, overwrite: bool = False, progress=None):
         full = PREFIX + name
         try:
             if full in existing:
-                await existing[full].delete(reason="Legacy Cloud emoji refresh")
-            await guild.create_custom_emoji(name=full, image=rendered[name], reason="Legacy Cloud icon pack")
+                await existing[full].delete(reason="AxionHost emoji refresh")
+            await guild.create_custom_emoji(name=full, image=rendered[name], reason="AxionHost icon pack")
             created.append(name)
         except discord.Forbidden:
             failed.append((name, "missing 'Manage Expressions' permission"))
@@ -389,4 +389,4 @@ def setup(m):
             embed.add_field(name="💎 Top Boosters", value="\n".join(f"<@{r[0]}> — **{r[1]}**" for r in bst), inline=False)
         await ctx.send(embed=embed)
 
-    m.logger.info(f"Legacy Cloud premium layer loaded • icons={len(lc_icons.ICONS)} • emoji mappings={len(UNI_MAP)}")
+    m.logger.info(f"AxionHost premium layer loaded • icons={len(lc_icons.ICONS)} • emoji mappings={len(UNI_MAP)}")

@@ -1,4 +1,4 @@
-"""Legacy Cloud multi-node layer for AVM.
+"""AxionHost multi-node layer for AVM.
 
 Add machines running LXC / Docker / KVM and let the bot deploy to and manage them over SSH.
 Connection can be a normal SSH address, a Pinggy TCP tunnel (tcp://host:port) or an SSHX link
@@ -250,7 +250,7 @@ def setup(m):
             if not shutil.which("ssh-keygen"):
                 raise NodeError("`ssh-keygen` is missing on this server. Install it: `apt install -y openssh-client`.")
             proc = await real_asyncio.create_subprocess_exec(
-                "ssh-keygen", "-t", "ed25519", "-N", "", "-C", "legacycloud-bot", "-f", KEY,
+                "ssh-keygen", "-t", "ed25519", "-N", "", "-C", "axionhost-bot", "-f", KEY,
                 stdout=real_asyncio.subprocess.PIPE, stderr=real_asyncio.subprocess.PIPE)
             _, err = await proc.communicate()
             if proc.returncode != 0:
@@ -964,5 +964,5 @@ def setup(m):
             await ctx.send(embed=m.create_success_embed("Node Removed", f"`{n['name']}` was removed."))
         await run_cmd(ctx, go())
 
-    m.logger.info(f"Legacy Cloud node layer loaded • nodes={len(NODES)}")
+    m.logger.info(f"AxionHost node layer loaded • nodes={len(NODES)}")
     return ON_CREATED

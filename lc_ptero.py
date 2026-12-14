@@ -1,4 +1,4 @@
-"""Legacy Cloud Pterodactyl installer for AVM.
+"""AxionHost Pterodactyl installer for AVM.
 
 Adds a "Panel" button to the VPS manage screen. One click installs a Pterodactyl Panel (+ optional Wings)
 inside the VPS container, with live progress in Discord.
@@ -61,7 +61,7 @@ CF_HELP = (
     "You can do step 3 before or after the install. The node turns online as soon as both hostnames exist, "
     "and a watchdog inside the VPS restarts Wings and the tunnel if they ever stop."
 )
-DEFAULT_BRAND = "Legacy Cloud Free VPS"
+DEFAULT_BRAND = "AxionHost Free VPS"
 BRAND_RE = re.compile(r"[^A-Za-z0-9 ._-]")
 
 
@@ -194,7 +194,7 @@ def build_env(opts: Dict[str, Any]) -> str:
 
 
 INSTALL_SCRIPT = r'''#!/usr/bin/env bash
-# Legacy Cloud Pterodactyl installer. Runs inside the container. Safe to re-run: finished steps are skipped.
+# AxionHost Pterodactyl installer. Runs inside the container. Safe to re-run: finished steps are skipped.
 set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive COMPOSER_ALLOW_SUPERUSER=1 LC_ALL=C.UTF-8
 D=/root/lc-ptero
@@ -475,7 +475,7 @@ done
 if systemctl cat cloudflared > /dev/null 2>&1; then
   systemctl is-active --quiet cloudflared || systemctl restart cloudflared
 fi
-if systemctl is-enabled --quiet wings 2> /dev/null; then
+if systemctl is-enabled --quiet wings 2> /dev/null && ! systemctl is-active --quiet wings-heal.timer 2> /dev/null; then
   systemctl is-active --quiet docker || systemctl restart docker
   P=$(cat /root/lc-ptero/apiport 2> /dev/null || echo 8080)
   if ! systemctl is-active --quiet wings; then
@@ -489,7 +489,7 @@ HEAL
   chmod 755 /usr/local/bin/lc-heal
   cat > /etc/systemd/system/lc-heal.service <<'UNIT'
 [Unit]
-Description=Legacy Cloud panel self-heal
+Description=AxionHost panel self-heal
 
 [Service]
 Type=oneshot
@@ -497,7 +497,7 @@ ExecStart=/usr/local/bin/lc-heal
 UNIT
   cat > /etc/systemd/system/lc-heal.timer <<'UNIT'
 [Unit]
-Description=Legacy Cloud panel self-heal timer
+Description=AxionHost panel self-heal timer
 
 [Timer]
 OnBootSec=60
@@ -782,6 +782,23 @@ def setup(m):
         if channel is not None:        # Discord flow posts live progress; the web panel polls read_state itself
             await watch(container, requester, channel, plan)
 
+    HEAL_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "wings-heal.sh")
+
+    async def deploy_heal(container: str, interval: int = 300) -> Tuple[bool, str]:
+        """Put wings-heal inside the VPS and run it: repairs Wings now, then re-checks the node every 5 minutes."""
+        try:
+            with open(HEAL_SCRIPT, "rb") as fh:
+                b64 = base64.b64encode(fh.read()).decode()
+        except OSError as exc:
+            return False, f"tools/wings-heal.sh is missing from the bot folder ({exc.__class__.__name__})."
+        script = ("set -e; echo '%s' | base64 -d > /usr/local/sbin/wings-heal; chmod 755 /usr/local/sbin/wings-heal; "
+                  "HEAL_INTERVAL=%d bash /usr/local/sbin/wings-heal install 2>&1 | tail -n 25" % (b64, int(interval)))
+        try:
+            rc, out = await sh(container, script, 600)
+        except Exception as exc:
+            return False, f"Could not reach the VPS: {exc}"
+        return rc == 0, out[-900:]
+
     async def launch(container: str):
         rc, out = await sh(container, f"cd {WORKDIR} && (flock -n {WORKDIR}/lock bash {WORKDIR}/install.sh > {WORKDIR}/log 2>&1 < /dev/null &) ; sleep 1; echo started", 30)
         if rc != 0:
@@ -876,6 +893,11 @@ def setup(m):
                     skipped.add(TUNNEL_STEP)
                 if st["kind"] == "done":
                     c = await read_creds(container) or {}
+                    if c.get("wings"):
+                        await msg.edit(embed=embed("Almost done", "Installing the node self-heal (checks Wings every 5 minutes)…"))
+                        healed, _out = await deploy_heal(container)
+                        if healed and not c.get("node"):
+                            c = await read_creds(container) or c
                     skip = set() if c.get("wings") else {DOCKER_STEP, WINGS_STEP}
                     if c.get("mode") != "cloudflare":
                         skip.add(TUNNEL_STEP)
@@ -1098,6 +1120,23 @@ def setup(m):
         view.add_item(b)
         await ctx.send(embed=embed("Pterodactyl Panel", f"Install a panel on `{container}`."), view=view)
 
+    @bot.command(name="wheal", aliases=["nodeheal"])
+    async def wheal_cmd(ctx, container: str = ""):
+        """Repair Wings now and keep re-checking every 5 minutes (wings-heal)."""
+        uid = str(ctx.author.id)
+        if not container:
+            mine = [v["container_name"] for v in m.vps_data.get(uid, [])]
+            if len(mine) != 1:
+                return await ctx.send(embed=embed("Node heal", f"Use `{m.PREFIX}wheal <container>`."))
+            container = mine[0]
+        if not can_manage(uid, container):
+            return await ctx.send(embed=m.create_error_embed("Access Denied", "This is not your VPS."))
+        note = await ctx.send(embed=embed("Node heal", f"Repairing Wings on `{container}`… this can take a minute."))
+        ok, out = await deploy_heal(container)
+        await note.edit(embed=embed("Node healed" if ok else "Heal did not finish",
+                                    f"```\n{out or 'no output'}\n```" + ("\nWings is re-checked every 5 minutes from now on." if ok else ""),
+                                    0x00FF88 if ok else 0xFF3366))
+
     def record(container: str) -> Dict[str, Any]:
         return load().get(container, {})
 
@@ -1127,8 +1166,8 @@ def setup(m):
     import types
     m.ptero = types.SimpleNamespace(
         STEPS=STEPS, DOCKER_STEP=DOCKER_STEP, WINGS_STEP=WINGS_STEP, TUNNEL_STEP=TUNNEL_STEP,
-        preflight=preflight, prepare_plan=prepare_plan, start_install=start_install, launch=launch,
+        preflight=preflight, prepare_plan=prepare_plan, deploy_heal=deploy_heal, start_install=start_install, launch=launch,
         read_state=read_state, read_log=read_log, read_creds=read_creds, record=record, mark=mark, busy=busy,
         validate_answers=validate_answers, parse_cf_token=parse_cf_token, parse_domains=parse_domains, redact=redact,
     )
-    m.logger.info("Legacy Cloud Pterodactyl installer loaded")
+    m.logger.info("AxionHost Pterodactyl installer loaded")

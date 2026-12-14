@@ -57,8 +57,8 @@ def test_script_syntax():
         assert f"{step}()" in p.INSTALL_SCRIPT
 
 def test_brand():
-    assert p.clean_brand("") == "Legacy Cloud Free VPS"
+    assert p.clean_brand("") == "AxionHost Free VPS"
     assert p.clean_brand("My <b>Host</b>'; DROP") == "My bHostb DROP"
     assert len(p.clean_brand("x" * 99)) == 40
-    assert p.clean_brand("Legacy Cloud Free VPS") == "Legacy Cloud Free VPS"
+    assert p.clean_brand("AxionHost Free VPS") == "AxionHost Free VPS"
     assert "BRAND" in p.build_env({k: "v" for k in ["PANEL_URL","PUBLIC_IP","ADMIN_EMAIL","ADMIN_USER","ADMIN_PASS","TZ_NAME","WANT_WINGS","API_PORT","SFTP_PORT","GAME_PORTS","NODE_NAME","BRAND"]})

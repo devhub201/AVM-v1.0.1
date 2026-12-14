@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Legacy Cloud icon factory (shared with the AxionHost bot).
+AxionHost icon factory (shared with the AxionHost bot).
 
 Draws colourful, hosting-themed ANIMATED emojis (GIF) from scratch with Pillow,
 so the bot can create its own custom emojis without any external assets.

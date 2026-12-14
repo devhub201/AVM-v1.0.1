@@ -111,4 +111,4 @@ def setup(m):
         await m.cexec(container, stop_script(port), 20, "stopping the Pinggy tunnel")
 
     m.pinggy = types.SimpleNamespace(listing=listing, start=start, stop=stop, wait_address=wait_address, TunnelError=TunnelError)
-    m.logger.info("Legacy Cloud Pinggy tunnels loaded")
+    m.logger.info("AxionHost Pinggy tunnels loaded")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Legacy Cloud — Mining Guard TEST simulator.
+# AxionHost — Mining Guard TEST simulator.
 # Starts HARMLESS fake "miners" inside a VPS so you can check that Mining Guard notices them.
 # Nothing here mines anything or contacts any pool.
 #

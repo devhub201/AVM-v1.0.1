@@ -94,7 +94,7 @@ const noise=(base,amp,t)=>clamp(base+Math.sin(t/7)*amp*.6+Math.sin(t/2.3)*amp*.3
 /* ============================================================ real panel: API, state, views */
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pill=(s,sus)=>sus?'<span class="pill off"><i class="dot"></i>Suspended</span>':s==="running"?'<span class="pill on"><i class="dot"></i>Running</span>':s==="stopped"?'<span class="pill off"><i class="dot"></i>Stopped</span>':'<span class="pill busy"><i class="dot"></i>'+(s==="starting"?"Starting":"Stopping")+'</span>';
-let ME=null,CFG={brand:"Legacy Cloud",oauth:false,password_login:true},S=[],TD={},WZ={mode:"default",wings:true},BUSY={};
+let ME=null,CFG={brand:"AxionHost",oauth:false,password_login:true},S=[],TD={},WZ={mode:"default",wings:true},BUSY={};
 const HIST={},CON={};
 const st={view:"overview",sid:null,tab:"overview",menu:false,sub:"general",adm:"overview"};
 
@@ -224,7 +224,7 @@ function tConsole(s){const ok=s.status==="running"&&!s.suspended;const h=CON[s.i
 function tNetwork(s){const f=TD.fw||{forwards:[],ip:s.ip,max:8};
   return tAccess(s)+tTunnels(s)+`<div class="card pad" style="margin-top:16px"><h3>Port forwards <span class="sub">${f.forwards.length} of ${f.max} used</span></h3>
   <div class="tw"><table class="t"><thead><tr><th>Public address</th><th>Server port</th><th></th></tr></thead><tbody>
-  ${f.forwards.length?f.forwards.map(r=>`<tr><td class="mono">${esc(f.ip)}:${r.host_port}</td><td class="mono">${r.vps_port}${r.vps_port===22?' <span class="tag">SSH</span>':""}</td><td style="text-align:right">${r.vps_port===22||!s.mine&&!ME.admin?"":`<button class="btn sm bad" data-fwdel="${r.id}">${ic("trash")}Remove</button>`}</td></tr>`).join(""):'<tr><td colspan="3" class="muted">No ports are forwarded yet.</td></tr>'}</tbody></table></div>
+  ${f.forwards.length?f.forwards.map(r=>`<tr><td class="mono">${esc(r.address||(f.ip+":"+r.host_port))}</td><td class="mono">${r.vps_port}${r.vps_port===22?' <span class="tag">SSH</span>':""}</td><td style="text-align:right">${r.vps_port===22||!s.mine&&!ME.admin?"":`<button class="btn sm bad" data-fwdel="${r.id}">${ic("trash")}Remove</button>`}</td></tr>`).join(""):'<tr><td colspan="3" class="muted">No ports are forwarded yet.</td></tr>'}</tbody></table></div>
   ${s.mine||ME.admin?`<form id="fwform" class="row" style="margin-top:18px;padding-top:18px;border-top:1px solid var(--line)"><div class="field" style="margin:0;flex:1;min-width:160px"><label>Server port</label><input class="input mono" id="fwp" inputmode="numeric" placeholder="e.g. 25565" required></div><button class="btn pri" style="align-self:flex-end" type="submit">${ic("plus")}Add port</button></form>`:""}</div>`}
 
 function tAccess(s){const ok=s.status==="running"&&!s.suspended,b=k=>BUSY["acc"+k]?"disabled":"";

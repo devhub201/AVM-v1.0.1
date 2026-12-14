@@ -1,4 +1,4 @@
-"""Extra animated icons for AVM (Legacy Cloud). Importing this module registers them in lc_icons."""
+"""Extra animated icons for AVM (AxionHost). Importing this module registers them in lc_icons."""
 import math
 
 import lc_icons as B

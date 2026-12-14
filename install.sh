@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ╔══════════════════════════════════════════════════════════╗
-# ║  AVM — Legacy Cloud VPS Manager • Installer & Control    ║
+# ║  AVM — AxionHost VPS Manager • Installer & Control    ║
 # ║  Made by Peter Parker                                    ║
 # ╚══════════════════════════════════════════════════════════╝
 #
@@ -76,8 +76,8 @@ banner() {
   [ "$FANCY" = 1 ] && printf '\e[2J\e[H'
   printf '\n'
   printf '   %s╔═╗╦  ╦╔╦╗%s\n' $'\e[38;5;213m' "$R" | { [ "$FANCY" = 1 ] && cat || sed 's/\x1b\[[0-9;]*m//g'; }
-  printf '   %s╠═╣╚╗╔╝║║║%s   %sLegacy Cloud VPS Manager%s\n' $'\e[38;5;177m' "$R" "$B$WHT" "$R" | { [ "$FANCY" = 1 ] && cat || sed 's/\x1b\[[0-9;]*m//g'; }
-  printf '   %s╩ ╩ ╚╝ ╩ ╩%s   %sby Legacy Cloud%s\n' $'\e[38;5;141m' "$R" "$GRY" "$R" | { [ "$FANCY" = 1 ] && cat || sed 's/\x1b\[[0-9;]*m//g'; }
+  printf '   %s╠═╣╚╗╔╝║║║%s   %sAxionHost VPS Manager%s\n' $'\e[38;5;177m' "$R" "$B$WHT" "$R" | { [ "$FANCY" = 1 ] && cat || sed 's/\x1b\[[0-9;]*m//g'; }
+  printf '   %s╩ ╩ ╚╝ ╩ ╩%s   %sby AxionHost%s\n' $'\e[38;5;141m' "$R" "$GRY" "$R" | { [ "$FANCY" = 1 ] && cat || sed 's/\x1b\[[0-9;]*m//g'; }
   printf '\n'
   printf ' %s╭────────────────────────────────────╮%s\n' "$PUR" "$R"
   printf ' %s│%s  %s⚡ Made by %s%s%s                  %s│%s\n' "$PUR" "$R" "$YEL" "$B$PNK" "$AUTHOR" "$R" "$PUR" "$R"
@@ -241,7 +241,7 @@ cmd_install() {
   step 3 4 "Configuration"
   [ -f "$CFG" ] || echo '{}' >"$CFG"
   chmod 600 "$CFG"
-  cfg_set brand_name "Legacy Cloud"
+  cfg_set brand_name "AxionHost"
   printf ' %sPress Enter to keep a value shown in [brackets].%s\n\n' "$GRY" "$R"
   ask "Discord bot token" token secret
   ask "Your Discord user ID" main_admin_id digits "main admin"
@@ -333,7 +333,7 @@ cmd_tunnel() {  # install cloudflared + a systemd unit that runs the tunnel with
   ( umask 077; printf 'TUNNEL_TOKEN=%s\n' "$tok" >/etc/lc-tunnel.env )
   cat >/etc/systemd/system/lc-tunnel.service <<UNIT
 [Unit]
-Description=Legacy Cloud panel tunnel (Cloudflare)
+Description=AxionHost panel tunnel (Cloudflare)
 After=network-online.target
 Wants=network-online.target
 
@@ -419,7 +419,7 @@ cmd_service() {
   [ -x "$VENV/bin/python" ] || run_step "Preparing Python environment" setup_venv || die "Environment setup failed — see $WORKLOG"
   cat >"/etc/systemd/system/$SVC.service" <<UNIT
 [Unit]
-Description=AVM - Legacy Cloud VPS Manager
+Description=AVM - AxionHost VPS Manager
 After=network-online.target
 Wants=network-online.target
 

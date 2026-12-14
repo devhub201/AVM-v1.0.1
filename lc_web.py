@@ -1,4 +1,4 @@
-"""Legacy Cloud web panel for AVM (v1.0).
+"""AxionHost web panel for AVM (v1.0).
 
 Runs inside the bot process (stdlib HTTP server in a thread, bridged to the bot's asyncio loop), so it shares the
 bot's database, its node layer (local LXC and SSH nodes) and the Pterodactyl installer. No extra dependency.
@@ -229,7 +229,9 @@ def setup(m):
         conn = db()
         rows = conn.execute("SELECT id, vps_port, host_port, created_at FROM port_forwards WHERE vps_container=? ORDER BY id", (name,)).fetchall()
         conn.close()
-        return [{"id": r[0], "vps_port": r[1], "host_port": r[2], "created": r[3]} for r in rows]
+        ext = getattr(m, "external_address", None)
+        return [{"id": r[0], "vps_port": r[1], "host_port": r[2], "created": r[3],
+                 "address": ext(r[2]) if ext else ""} for r in rows]
 
     def base_view(uid: str, owner: str, v: Dict[str, Any]) -> Dict[str, Any]:
         name = v["container_name"]
@@ -904,7 +906,7 @@ def setup(m):
 <button style="background:#ff7a1a;border:0;color:#111;font:600 16px system-ui;padding:13px 26px;border-radius:12px">Continue</button></form>"""
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = "LegacyPanel"
+        server_version = "AxionPanel"
         sys_version = ""
         protocol_version = "HTTP/1.1"
 
@@ -1063,10 +1065,10 @@ def setup(m):
             try:
                 c1 = http.client.HTTPSConnection("discord.com", timeout=15)
                 c1.request("POST", "/api/v10/oauth2/token", urllib.parse.urlencode({"client_id": cfg("discord_client_id"), "client_secret": cfg("discord_client_secret"), "grant_type": "authorization_code", "code": code, "redirect_uri": public_url + "/auth/discord/callback"}),
-                           {"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "LegacyPanel (avm, 1.0)"})
+                           {"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "AxionPanel (avm, 1.0)"})
                 tok = json.loads(c1.getresponse().read())
                 c2 = http.client.HTTPSConnection("discord.com", timeout=15)
-                c2.request("GET", "/api/v10/users/@me", headers={"Authorization": "Bearer " + tok["access_token"], "User-Agent": "LegacyPanel (avm, 1.0)"})
+                c2.request("GET", "/api/v10/users/@me", headers={"Authorization": "Bearer " + tok["access_token"], "User-Agent": "AxionPanel (avm, 1.0)"})
                 me = json.loads(c2.getresponse().read())
                 uid = str(me["id"])
             except Exception:
@@ -1120,7 +1122,7 @@ def setup(m):
         return
     threading.Thread(target=srv.serve_forever, name="lc-web", daemon=True).start()
     m.web_server = srv
-    m.logger.info("Legacy Cloud web panel on http://%s:%s (public %s)", host, port, public_url)
+    m.logger.info("AxionHost web panel on http://%s:%s (public %s)", host, port, public_url)
 
 
 if __name__ == "__main__":

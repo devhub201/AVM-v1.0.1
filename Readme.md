@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ AVM — Legacy Cloud VPS Manager
+# ⚡ AVM — AxionHost VPS Manager
 
 ### `AVM v1.3 "Atlas"` — premium Discord bot for running a VPS hosting brand on LXC / Docker / KVM nodes
 
@@ -33,6 +33,24 @@ Free VPS rewards for **invites & boosts** • **Auto-deploy** • **Anti-mining 
 | 💎 | **Premium UI** | Dropdowns, buttons, progress bars and clean embeds everywhere. |
 
 ---
+
+## 🆕 v1.5 — AxionHost, playit.gg addresses, panel designer, node heal
+
+**Brand** is AxionHost again (`./install.sh set brand_name AxionHost` is applied automatically if the old name is saved).
+
+**playit.gg — a public address without a public IP.** Run `.playit setup` once (main admin), open the link it prints and approve it.
+The bot installs the playit agent, and from then on every port forward gets its own tunnel and address, shown in `.forwards`,
+`.manage` and the web panel. Removing a forward removes the tunnel. If playit refuses to create a tunnel from the bot
+(free-plan limits, unverified account), the admin gets one DM with the reason; create the tunnel by hand in the playit
+dashboard (origin `127.0.0.1:<host_port>`) and run `.playit link <host_port>`. Other commands: `.playit status|list|sync|on|off|reset`.
+
+**Panel designer.** `.panelui [container]` opens one embed for the Pterodactyl panel on that VPS: pick **Nebula**, Midnight, Aurora,
+Crimson, Sunset, Ocean, Sakura or Mono, set a background (https link, or upload a picture in Discord), darkness and glass blur,
+accent colour and the panel name, then press **Apply**. Reset restores the original look. After a panel upgrade press Apply again.
+Nothing is downloaded from third parties; the theme is one stylesheet (`public/axion-theme.css`) linked from two layouts.
+
+**Node heal.** The Panel button now installs [wings-heal](tools/wings-heal.sh) in the VPS: it repairs Wings (Docker, ports,
+config, binary) and re-checks every 5 minutes. `.wheal <container>` runs it on demand, also for panels installed earlier.
 
 ## 🆕 v1.4.1 — container start fails with "Failed to load kernel module 'netlink_diag'"
 
@@ -81,15 +99,15 @@ Supported inside the VPS: Ubuntu 22.04, Ubuntu 24.04, Debian 12, with at least 1
 
 Run the tests with `python3 -m pytest tests`.
 
-## 🆕 v1.1 — Legacy Cloud
+## 🆕 v1.1 — AxionHost
 
 ### Upgrade an existing install
 ```bash
 cd legacycloud                # your AVM folder
 ./install.sh upgrade          # git pull + pip install (Pillow) + restart
-./install.sh set brand_name "Legacy Cloud"   # only if you want to force it (old "AxionHost" is migrated automatically)
+./install.sh set brand_name "AxionHost"   # only if you want to force it (old "AxionHost" is migrated automatically)
 ```
-`Legacy Cloud` is now the default brand, shown in every footer, and new VPS containers are named `legacy-cloud-vps-<id>-<n>` (existing containers keep their names).
+`AxionHost` is now the default brand, shown in every footer, and new VPS containers are named `legacy-cloud-vps-<id>-<n>` (existing containers keep their names).
 
 ### 🎞️ Animated emoji pack (all GIF)
 The bot draws **43 animated hosting icons** itself and uploads them (`ax_*` names, so it can share the pack with the AxionHost all-in-one bot).
@@ -346,11 +364,11 @@ __pycache__/
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
 
-© 2026 Legacy Cloud
+© 2026 AxionHost
 
 <div align="center">
 
-**AVM v1.1 "Atlas" — built for ⚡ Legacy Cloud**
+**AVM v1.1 "Atlas" — built for ⚡ AxionHost**
 
 </div>
 
