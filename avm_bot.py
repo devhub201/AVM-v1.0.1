@@ -4097,6 +4097,7 @@ class HelpView(discord.ui.View):
                 discord.SelectOption(label="🎁 Rewards & Invites", value="rewards", description="Invite / boost free VPS plans"),
                 discord.SelectOption(label="⛏️ Mining Guard", value="mining", description="Anti-mining detection & punishments"),
                 discord.SelectOption(label="📡 Branding & Status", value="branding", description="Logo, channels, node dashboard"),
+                discord.SelectOption(label="🦅 Panel, Theme & IP", value="panel", description="Pterodactyl panel, themes, playit address, node heal"),
             ]
         )
         self.select.callback = self.select_callback
@@ -4293,6 +4294,21 @@ class HelpView(discord.ui.View):
                 f"**`{PREFIX}setalertchannel #channel`** - Alert channel (Admin)"
             ]
             total = 7
+
+        elif self.current_category == "panel":
+            embed = discord.Embed(title=f"📚 {BOT_NAME} Help - 🦅 Panel, Theme & IP",
+                                  description="Pterodactyl panel on your VPS, its look, public addresses and node repair", color=0xa78bfa)
+            commands = [
+                f"**`{PREFIX}ptero [container]`** - Install a Pterodactyl panel (or press Panel in `{PREFIX}manage`)",
+                f"**`{PREFIX}panelui [container]`** - Panel designer: Nebula + 7 themes, background, blur, name (aliases `{PREFIX}theme`)",
+                f"**`{PREFIX}wheal [container]`** - Repair Wings now, re-checked every 5 min (alias `{PREFIX}nodeheal`)",
+                f"**`{PREFIX}playit`** - playit.gg public addresses: status and help (Admin)",
+                f"**`{PREFIX}playit setup`** - Connect playit once (Main Admin)",
+                f"**`{PREFIX}playit status|list|sync`** - Agent health, addresses, tunnel old forwards (Admin)",
+                f"**`{PREFIX}playit link <host_port>`** - Use a tunnel you made by hand (Admin)",
+                f"**`{PREFIX}playit on|off|reset`** - Switch auto tunnels / remove key (Main Admin)"
+            ]
+            total = 8
 
         elif self.current_category == "branding":
             embed = discord.Embed(title=f"📚 {BOT_NAME} Help - 📡 Branding & Status",
