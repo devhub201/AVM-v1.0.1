@@ -83,10 +83,11 @@ STATUS_CHANNEL_ID = _to_int(_cfg('status_channel_id'))
 BRAND_ICON = "⚡"
 PRODUCT_NAME = "AVM"                      # short name kept
 PRODUCT_FULL_NAME = "AxionHost VPS Manager"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 CODENAME = "Atlas"
 FOOTER_TEXT = f"{BOT_NAME} • AVM v{VERSION}"
 CHANGELOG = {
+    "1.5.1": ["Fix: 'database is locked' errors (SQLite now waits for the lock and uses WAL mode)"],
     "1.5.0": ["Brand is AxionHost again (bot, installer, web panel)",
               "playit.gg addresses: .playit setup once, then every port forward gets a public address automatically",
               "Panel designer .panelui: Nebula and 7 more themes, background image, glass blur, panel name",
@@ -158,8 +159,16 @@ if not shutil.which("lxc") and _cfg('local_lxc', '1').lower() not in ('0', 'fals
 # ============ DATABASE SETUP ============
 
 def get_db():
-    conn = sqlite3.connect('vps.db')
+    # timeout + WAL: the bot, the web dashboard, playit and the heal loops all write vps.db,
+    # so wait for the lock instead of failing with "database is locked".
+    conn = sqlite3.connect('vps.db', timeout=30)
     conn.row_factory = sqlite3.Row
+    try:
+        conn.execute('PRAGMA busy_timeout=30000')
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('PRAGMA synchronous=NORMAL')
+    except sqlite3.Error:
+        pass
     return conn
 
 def init_db():
